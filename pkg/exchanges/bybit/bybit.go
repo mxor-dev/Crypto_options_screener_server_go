@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"crypto_options_screener/pkg/convert"
@@ -481,6 +482,9 @@ func (b *BybitClient) GetKline(contract string, category string, interval string
 // получает данные по опционам
 func (b *BybitClient) GetTickersDataSequental(exchange *shared.ExchangeData) {
 
+	//группа для ожидания выполнения всех запросов
+	var wg sync.WaitGroup
+
 	// var spotTikers shared.SpotTickers
 	// var perpetualTikers shared.PerpetualTickers
 	// var futuresTickers shared.FuturesTickers
@@ -489,866 +493,899 @@ func (b *BybitClient) GetTickersDataSequental(exchange *shared.ExchangeData) {
 	startTime := time.Now()
 
 	//*********** Spot **************
+	wg.Go(func() {
 
-	//для каждого символа
-	for symbol := range exchange.AllSymbols {
+		// slog.Info("Запрос данных spot", "exchangeName", exchange.ExchangeName, "symbol", symbol+"USDT", "category", "spot")
 
-		//получим информацию по символу
-		exchange.AllSymbols[symbol].Info.Lock()
-		symbolInfo := exchange.AllSymbols[symbol].Info.SymbolInfo
-		exchange.AllSymbols[symbol].Info.Unlock()
+		//сформируем строку запроса spot
+		// url := fmt.Sprintf("%s/v5/market/tickers?symbol=%s&category=%s", baseEndPont, symbol+"USDT", "spot")
+		url := fmt.Sprintf("%s/v5/market/tickers?category=%s", baseEndPont, "spot")
 
-		//если данные доступны
-		if symbolInfo.IsSpotAvailable {
+		//выполним запрос
+		resp, err := http.Get(url)
+		if err != nil {
+			slog.Error("Ошибка Get запроса spot", "url", url, "error", err)
+			return
+		}
+		defer resp.Body.Close()
 
-			// slog.Info("Запрос данных spot", "exchangeName", exchange.ExchangeName, "symbol", symbol+"USDT", "category", "spot")
-
-			//сформируем строку запроса options
-			url := fmt.Sprintf("%s/v5/market/tickers?symbol=%s&category=%s", baseEndPont, symbol+"USDT", "spot")
-
-			//выполним запрос
-			resp, err := http.Get(url)
-			if err != nil {
-				slog.Error("Ошбика Get запроса %s: %w", url, err)
-				return
-			}
-			defer resp.Body.Close()
-
-			type SpotTickersResponse struct {
-				Result struct {
-					Category string `json:"category"`
-					List     []struct {
-						Symbol    string `json:"symbol"`
-						BidPrice  string `json:"bid1Price"` // Лучшая цена покупки (лучший Bid)
-						BidSize   string `json:"bid1Size"`  // Объём лучшей покупки (Bid Size)
-						AskPrice  string `json:"ask1Price"` // Лучшая цена продажи (лучший Ask)
-						AskSize   string `json:"ask1Size"`  // Объём лучшей продажи (Ask Size)
-						LastPrice string `json:"lastPrice"` // Цена последней сделки
-					} `json:"list"`
-				} `json:"result"`
-			}
-
-			// создаем переменную для ответа
-			var spotTickers SpotTickersResponse
-
-			// декодируем прямо из сетевого потока
-			if err := json.NewDecoder(resp.Body).Decode(&spotTickers); err != nil {
-				slog.Error("Ошибка парсинга JSON spot", "url", url, "error", err)
-				return
-			}
-
-			list := spotTickers.Result.List
-			// slog.Warn("Ответ", "list", list)
-			//если в полученных данных длина массива больше 1
-			if len(list) > 0 {
-				//сохраним данные
-				exchange.AllSymbols[symbol].TickersData.Lock()
-				exchange.AllSymbols[symbol].TickersData.Spot = shared.TickersDataSpot{
-					Symbol:    list[0].Symbol,
-					BidPrice:  list[0].BidPrice,
-					BidSize:   list[0].BidSize,
-					AskPrice:  list[0].AskPrice,
-					AskSize:   list[0].AskSize,
-					LastPrice: list[0].LastPrice,
-				}
-				exchange.AllSymbols[symbol].TickersData.Unlock()
-
-				// slog.Info("Получены данные spotTickers", "exchangeName", exchange.ExchangeName, "symbol", symbol+"USDT", "category", "spot")
-			}
-
-			//сделаем паузу между запросами
-			time.Sleep(exchange.FetchIntervals.RestDataGetInterval)
+		type SpotTickersResponse struct {
+			Result struct {
+				Category string `json:"category"`
+				List     []struct {
+					Symbol    string `json:"symbol"`
+					BidPrice  string `json:"bid1Price"` // Лучшая цена покупки (лучший Bid)
+					BidSize   string `json:"bid1Size"`  // Объём лучшей покупки (Bid Size)
+					AskPrice  string `json:"ask1Price"` // Лучшая цена продажи (лучший Ask)
+					AskSize   string `json:"ask1Size"`  // Объём лучшей продажи (Ask Size)
+					LastPrice string `json:"lastPrice"` // Цена последней сделки
+				} `json:"list"`
+			} `json:"result"`
 		}
 
-	}
+		// создаем переменную для ответа
+		var spotTickers SpotTickersResponse
 
-	//*********** linear **************
+		// декодируем прямо из сетевого потока
+		if err := json.NewDecoder(resp.Body).Decode(&spotTickers); err != nil {
+			slog.Error("Ошибка парсинга JSON spot", "url", url, "error", err)
+			return
+		}
 
-	for symbol := range exchange.AllSymbols {
+		list := spotTickers.Result.List
+		// slog.Warn("Ответ", "list", list)
+		//если в полученных данных длина массива больше 1
+		if len(list) > 0 {
 
-		var indexPriceStr string
+			//для каждого символа
+			for symbol := range exchange.AllSymbols {
 
-		//получим информацию по символу
-		exchange.AllSymbols[symbol].Info.Lock()
-		symbolInfo := exchange.AllSymbols[symbol].Info.SymbolInfo
-		exchange.AllSymbols[symbol].Info.Unlock()
-
-		//если данные доступны
-		if symbolInfo.IsPerpetualAvailable {
-
-			// slog.Info("Запрос данных всех linear", "exchangeName", exchange.ExchangeName, "category", "linear")
-
-			//сформируем строку запроса options
-			// url = fmt.Sprintf("%s/v5/market/tickers?symbol=%s&category=%s", baseEndPont, symbol+"USDT", "linear")
-			url := fmt.Sprintf("%s/v5/market/tickers?category=%s", baseEndPont, "linear")
-
-			//выполним запрос
-			resp, err := http.Get(url)
-			if err != nil {
-				slog.Error("Ошбика Get запроса %s: %w", url, err)
-				return
-			}
-			defer resp.Body.Close()
-
-			type LinearTickersResponse struct {
-				Result struct {
-					Category string `json:"category"`
-					List     []struct {
-						Symbol          string `json:"symbol"`
-						IndexPrice      string `json:"indexPrice"`      // Индексная цена базового актива (спотовый индекс)
-						BidPrice        string `json:"bid1Price"`       // Лучшая цена покупки (лучший Bid)
-						BidSize         string `json:"bid1Size"`        // Объём лучшей покупки (Bid Size)
-						AskPrice        string `json:"ask1Price"`       // Лучшая цена продажи (лучший Ask)
-						AskSize         string `json:"ask1Size"`        // Объём лучшей продажи (Ask Size)
-						MarkPrice       string `json:"markPrice"`       // Цена маркировки
-						FundingRate     string `json:"fundingRate"`     // Текущая ставка фандинга (только для перпов)
-						NextFundingTime string `json:"nextFundingTime"` // Время следующей выплаты фандинга (мс)
-						BasisRateYear   string `json:"basisRateYear"`   // Годовой базис (только для срочных фьючерсов)
-						DeliveryTime    string `json:"deliveryTime"`    // Время экспирации контракта (мс; "0" для перпов)
-					} `json:"list"`
-				} `json:"result"`
-			}
-
-			// создаем переменную для ответа
-			var linearTickers LinearTickersResponse
-
-			// декодируем прямо из сетевого потока
-			if err := json.NewDecoder(resp.Body).Decode(&linearTickers); err != nil {
-				slog.Error("Ошибка парсинга JSON spot", "url", url, "error", err)
-				return
-			}
-
-			list := linearTickers.Result.List
-			// slog.Warn("Ответ", "list", list)
-			//если в полученных данных длина массива больше 1
-			if len(list) > 0 {
-
-				//получим список фьючерсов для данной монеты
+				//получим информацию по символу
 				exchange.AllSymbols[symbol].Info.Lock()
-				FuturesContractNameArr := exchange.AllSymbols[symbol].Info.SymbolInfo.FuturesContractNameArr
+				symbolInfo := exchange.AllSymbols[symbol].Info.SymbolInfo
 				exchange.AllSymbols[symbol].Info.Unlock()
 
-				// slog.Info("Список фьючерсов", "exchangeName", exchange.ExchangeName, "symbol", symbol, "FuturesContractNameArr", FuturesContractNameArr)
+				//если данные доступны
+				if symbolInfo.IsSpotAvailable {
 
-				//локальный массив для данных фьючерсов
-				localFuturesTickersArr := []shared.TickersDataFutures{}
+					//по длине всего массива тикеров
+					for i := range list {
 
-				//для каждого элемента списка
-				for i := range list {
+						//если симоволы совпадают
+						if list[i].Symbol == symbol+"USDT" {
+							//сохраним данные
+							exchange.AllSymbols[symbol].TickersData.Lock()
+							exchange.AllSymbols[symbol].TickersData.Spot = shared.TickersDataSpot{
+								Symbol:    list[i].Symbol,
+								BidPrice:  list[i].BidPrice,
+								BidSize:   list[i].BidSize,
+								AskPrice:  list[i].AskPrice,
+								AskSize:   list[i].AskSize,
+								LastPrice: list[i].LastPrice,
+							}
+							exchange.AllSymbols[symbol].TickersData.Unlock()
 
-					//если это фьючерс perpetual
-					if list[i].Symbol == symbol+"USDT" {
-						// slog.Warn("Perpetual найден")
+							slog.Info("Получены данные spot tickers", "exchangeName", exchange.ExchangeName, "symbol", symbol+"USDT", "category", "spot")
 
-						// slog.Error("ЦЕНА ИНДЕКСА", "symbol", symbol, "list[i].IndexPrice", list[i].IndexPrice)
-
-						//если цена индекса не определена
-						if indexPriceStr == "" {
-							indexPriceStr = list[i].IndexPrice
+							break //выйдем из цикла по i
 						}
-
-						//сохраним данные
-						exchange.AllSymbols[symbol].TickersData.Lock()
-						exchange.AllSymbols[symbol].TickersData.Perpetual = shared.TickersDataPerpetual{
-							Symbol:          list[i].Symbol,
-							BidPrice:        list[i].BidPrice,
-							BidSize:         list[i].BidSize,
-							AskPrice:        list[i].AskPrice,
-							AskSize:         list[i].AskSize,
-							MarkPrice:       list[i].MarkPrice,
-							FundingRate:     list[i].FundingRate,
-							NextFundingTime: list[i].NextFundingTime,
-						}
-						exchange.AllSymbols[symbol].TickersData.Unlock()
-
 					}
+				}
+			}
+		}
+	})
+	//сделаем паузу между запросами
+	time.Sleep(exchange.FetchIntervals.RestDataGetInterval)
 
-					if slices.Contains(FuturesContractNameArr, list[i].Symbol) {
-						// slog.Warn("futures найден")
+	//*********** linear **************
+	wg.Go(func() {
 
-						//если цена индекса не определена
-						// if indexPrice == "" {
-						// 	indexPrice = list[i].IndexPrice
-						// }
+		// slog.Info("Запрос данных всех linear", "exchangeName", exchange.ExchangeName, "category", "linear")
 
-						//создадим локальные данные
-						localTickers := shared.TickersDataFutures{
-							Symbol:        list[i].Symbol,
-							BidPrice:      list[i].BidPrice,
-							BidSize:       list[i].BidSize,
-							AskPrice:      list[i].AskPrice,
-							AskSize:       list[i].AskSize,
-							MarkPrice:     list[i].MarkPrice,
-							BasisRateYear: list[i].BasisRateYear,
-							DeliveryTime:  list[i].DeliveryTime,
+		//сформируем строку запроса options
+		// url = fmt.Sprintf("%s/v5/market/tickers?symbol=%s&category=%s", baseEndPont, symbol+"USDT", "linear")
+		url := fmt.Sprintf("%s/v5/market/tickers?category=%s", baseEndPont, "linear")
+
+		//выполним запрос
+		resp, err := http.Get(url)
+		if err != nil {
+			slog.Error("Ошибка Get запроса linear", "url", url, "error", err)
+			return
+		}
+		defer resp.Body.Close()
+
+		type LinearTickersResponse struct {
+			Result struct {
+				Category string `json:"category"`
+				List     []struct {
+					Symbol          string `json:"symbol"`
+					IndexPrice      string `json:"indexPrice"`      // Индексная цена базового актива (спотовый индекс)
+					BidPrice        string `json:"bid1Price"`       // Лучшая цена покупки (лучший Bid)
+					BidSize         string `json:"bid1Size"`        // Объём лучшей покупки (Bid Size)
+					AskPrice        string `json:"ask1Price"`       // Лучшая цена продажи (лучший Ask)
+					AskSize         string `json:"ask1Size"`        // Объём лучшей продажи (Ask Size)
+					MarkPrice       string `json:"markPrice"`       // Цена маркировки
+					FundingRate     string `json:"fundingRate"`     // Текущая ставка фандинга (только для перпов)
+					NextFundingTime string `json:"nextFundingTime"` // Время следующей выплаты фандинга (мс)
+					BasisRateYear   string `json:"basisRateYear"`   // Годовой базис (только для срочных фьючерсов)
+					DeliveryTime    string `json:"deliveryTime"`    // Время экспирации контракта (мс; "0" для перпов)
+				} `json:"list"`
+			} `json:"result"`
+		}
+
+		// создаем переменную для ответа
+		var linearTickers LinearTickersResponse
+
+		// декодируем прямо из сетевого потока
+		if err := json.NewDecoder(resp.Body).Decode(&linearTickers); err != nil {
+			slog.Error("Ошибка парсинга JSON linear", "url", url, "error", err)
+			return
+		}
+
+		list := linearTickers.Result.List
+		// slog.Warn("Ответ", "list", list)
+		//если в полученных данных длина массива больше 1
+		if len(list) > 0 {
+
+			//для каждоого символа
+			for symbol := range exchange.AllSymbols {
+
+				var indexPriceStr string
+
+				//получим информацию по символу
+				exchange.AllSymbols[symbol].Info.Lock()
+				symbolInfo := exchange.AllSymbols[symbol].Info.SymbolInfo
+				exchange.AllSymbols[symbol].Info.Unlock()
+
+				//если данные Perpetual доступны
+				if symbolInfo.IsPerpetualAvailable {
+
+					//для каждого элемента списка
+					for i := range list {
+
+						//если это фьючерс perpetual (они идут с названием symbol+"USDT" без указания серии)
+						if list[i].Symbol == symbol+"USDT" {
+
+							// slog.Warn("Perpetual найден")
+
+							// slog.Error("ЦЕНА ИНДЕКСА", "symbol", symbol, "list[i].IndexPrice", list[i].IndexPrice)
+
+							//если цена индекса не определена
+							if indexPriceStr == "" {
+								indexPriceStr = list[i].IndexPrice
+							}
+
+							//сохраним данные
+							exchange.AllSymbols[symbol].TickersData.Lock()
+							exchange.AllSymbols[symbol].TickersData.IndexPrice = indexPriceStr
+							exchange.AllSymbols[symbol].TickersData.Perpetual = shared.TickersDataPerpetual{
+								Symbol:          list[i].Symbol,
+								BidPrice:        list[i].BidPrice,
+								BidSize:         list[i].BidSize,
+								AskPrice:        list[i].AskPrice,
+								AskSize:         list[i].AskSize,
+								MarkPrice:       list[i].MarkPrice,
+								FundingRate:     list[i].FundingRate,
+								NextFundingTime: list[i].NextFundingTime,
+							}
+							exchange.AllSymbols[symbol].TickersData.Unlock()
+
+							slog.Info("Получены данные perpetual tickers", "exchangeName", exchange.ExchangeName, "symbol", symbol+"USDT", "category", "linear")
+							break
 						}
-
-						localFuturesTickersArr = append(localFuturesTickersArr, localTickers)
 					}
 				}
 
-				//если найдены фьючерсы
-				// if len(localFuturesTickersArr) > 0 {
-				// 	exchange.AllSymbols[symbol].TickersData.Lock()
-				// 	exchange.AllSymbols[symbol].TickersData.IndexPrice = indexPrice
-				// 	exchange.AllSymbols[symbol].TickersData.Futures = localFuturesTickersArr
-				// 	exchange.AllSymbols[symbol].TickersData.Unlock()
+				//если данные Futures доступны
+				if symbolInfo.IsFuturesAvailable {
 
-				// }
+					//получим список фьючерсов для данной монеты
+					exchange.AllSymbols[symbol].Info.Lock()
+					FuturesContractNameArr := exchange.AllSymbols[symbol].Info.SymbolInfo.FuturesContractNameArr
+					exchange.AllSymbols[symbol].Info.Unlock()
 
-				//запишем найденные данные futures
-				exchange.AllSymbols[symbol].TickersData.Lock()
-				exchange.AllSymbols[symbol].TickersData.IndexPrice = indexPriceStr
-				//если найдены фьючерсы
-				if len(localFuturesTickersArr) > 0 {
-					exchange.AllSymbols[symbol].TickersData.Futures = localFuturesTickersArr
+					// slog.Info("Список фьючерсов", "exchangeName", exchange.ExchangeName, "symbol", symbol, "FuturesContractNameArr", FuturesContractNameArr)
+
+					//локальный массив для данных фьючерсов
+					localFuturesTickersArr := []shared.TickersDataFutures{}
+
+					//для каждого элемента списка
+					for i := range list {
+
+						if slices.Contains(FuturesContractNameArr, list[i].Symbol) {
+							// slog.Warn("futures найден")
+
+							//если цена индекса не определена
+							// if indexPrice == "" {
+							// 	indexPrice = list[i].IndexPrice
+							// }
+
+							//создадим локальные данные
+							localTickers := shared.TickersDataFutures{
+								Symbol:        list[i].Symbol,
+								BidPrice:      list[i].BidPrice,
+								BidSize:       list[i].BidSize,
+								AskPrice:      list[i].AskPrice,
+								AskSize:       list[i].AskSize,
+								MarkPrice:     list[i].MarkPrice,
+								BasisRateYear: list[i].BasisRateYear,
+								DeliveryTime:  list[i].DeliveryTime,
+							}
+
+							localFuturesTickersArr = append(localFuturesTickersArr, localTickers)
+
+							slog.Info("Получены данные futures tickers", "exchangeName", exchange.ExchangeName, "symbol", list[i].Symbol, "category", "linear")
+
+							if len(localFuturesTickersArr) == len(FuturesContractNameArr) {
+								break
+							}
+
+						}
+					}
+
+					//запишем найденные данные futures
+					exchange.AllSymbols[symbol].TickersData.Lock()
+
+					//если найдены фьючерсы
+					if len(localFuturesTickersArr) > 0 {
+						exchange.AllSymbols[symbol].TickersData.Futures = localFuturesTickersArr
+					}
+					exchange.AllSymbols[symbol].TickersData.Unlock()
+
+					// slog.Info("Получены данные linearTickers", "exchangeName", exchange.ExchangeName, "symbol", symbol, "category", "linear")
 				}
-				exchange.AllSymbols[symbol].TickersData.Unlock()
-
-				// slog.Info("Получены данные linearTickers", "exchangeName", exchange.ExchangeName, "symbol", symbol, "category", "linear")
 			}
 
-			//сделаем паузу между запросами
-			time.Sleep(exchange.FetchIntervals.RestDataGetInterval)
 		}
-	}
+	})
+	//сделаем паузу между запросами
+	time.Sleep(exchange.FetchIntervals.RestDataGetInterval)
 
 	//*********** Options **************
 
 	//для каждого символа
 	for symbol := range exchange.AllSymbols {
 
-		//получим информацию по символу
-		exchange.AllSymbols[symbol].Info.Lock()
-		symbolInfo := exchange.AllSymbols[symbol].Info.SymbolInfo
-		exchange.AllSymbols[symbol].Info.Unlock()
+		//запустим горутину в группе
+		wg.Go(func() {
 
-		//минимальный шаг опционов
-		// optionsTickSize, err := strconv.ParseFloat(symbolInfo.OptionsTickSize, 64)
-		// if err != nil {
-		// 	optionsTickSize = 0.0
-		// }
+			//получим информацию по символу
+			exchange.AllSymbols[symbol].Info.Lock()
+			symbolInfo := exchange.AllSymbols[symbol].Info.SymbolInfo
+			exchange.AllSymbols[symbol].Info.Unlock()
 
-		//если данные доступны
-		if symbolInfo.IsOptionsAvailable {
+			//минимальный шаг опционов
+			// optionsTickSize, err := strconv.ParseFloat(symbolInfo.OptionsTickSize, 64)
+			// if err != nil {
+			// 	optionsTickSize = 0.0
+			// }
 
-			//сформируем строку запроса options
-			url := fmt.Sprintf("%s/v5/market/tickers?baseCoin=%s&category=%s", baseEndPont, symbol, "option")
+			//если данные доступны
+			if symbolInfo.IsOptionsAvailable {
 
-			//выполним запрос
-			resp, err := http.Get(url)
-			if err != nil {
-				slog.Error("Ошбика Get запроса %s: %w", url, err)
-				return
-			}
-			defer resp.Body.Close()
+				//сформируем строку запроса options
+				url := fmt.Sprintf("%s/v5/market/tickers?baseCoin=%s&category=%s", baseEndPont, symbol, "option")
 
-			//структура каждого опциона
-			type OptionItem struct {
-				Symbol                 string `json:"symbol"`
-				Bid1Price              string `json:"bid1Price"`
-				Bid1Size               string `json:"bid1Size"`
-				Bid1Iv                 string `json:"bid1Iv"`
-				Ask1Price              string `json:"ask1Price"`
-				Ask1Size               string `json:"ask1Size"`
-				Ask1Iv                 string `json:"ask1Iv"`
-				LastPrice              string `json:"lastPrice"`
-				HighPrice24h           string `json:"highPrice24h"`
-				LowPrice24h            string `json:"lowPrice24h"`
-				MarkPrice              string `json:"markPrice"`
-				IndexPrice             string `json:"indexPrice"`
-				MarkIv                 string `json:"markIv"`
-				UnderlyingPrice        string `json:"underlyingPrice"`
-				OpenInterest           string `json:"openInterest"`
-				Turnover24h            string `json:"turnover24h"`
-				Volume24h              string `json:"volume24h"`
-				TotalVolume            string `json:"totalVolume"`
-				TotalTurnover          string `json:"totalTurnover"`
-				Delta                  string `json:"delta"`
-				Gamma                  string `json:"gamma"`
-				Vega                   string `json:"vega"`
-				Theta                  string `json:"theta"`
-				PredictedDeliveryPrice string `json:"predictedDeliveryPrice"`
-				Change24h              string `json:"change24h"`
-			}
-
-			//короткая структура для ответа
-			type OptionsResponse struct {
-				Result struct {
-					List []OptionItem `json:"list"`
-				} `json:"result"`
-			}
-
-			// создаем переменную для ответа
-			var optionsTickers OptionsResponse
-
-			// декодируем прямо из сетевого потока
-			if err := json.NewDecoder(resp.Body).Decode(&optionsTickers); err != nil {
-				slog.Error("Ошибка парсинга JSON options", "url", url, "error", err)
-				return
-			}
-
-			list := optionsTickers.Result.List
-			// slog.Warn("Ответ", "list", list)
-
-			if len(list) == 0 {
-				slog.Error("GetTickersDataSequental: получен пустой список list от Bybit, пропускаем шаг", "ExchangeName", b.ExchangeName)
-				return
-			}
-
-			//цена индекса строка - потом отдадим в TickersData
-			// indexPriceStr := list[len(list)-1].IndexPrice
-			//возщьмем цену индекса - она определена ранее как perpetual.markPrice
-			exchange.AllSymbols[symbol].TickersData.Lock()
-			indexPriceStr := exchange.AllSymbols[symbol].TickersData.IndexPrice
-			exchange.AllSymbols[symbol].TickersData.Unlock()
-
-			//получим цену индекса для расчетов числом из данных первого опциона
-			indexPrice, err := strconv.ParseFloat(indexPriceStr, 64)
-			if err != nil {
-				indexPrice = 0
-			}
-
-			// slog.Warn("Получены данные по опционам", "ExchangeName", b.ExchangeName, "symbol", symbol, "rawOptionsData", rawOptionsData)
-
-			//страйк и дата - иначе страйк опциона теряется
-			type StrikeAndData struct {
-				Strike string
-				Data   OptionItem
-			}
-
-			//структура колов и путов отдельно
-			type CallsAndPuts struct {
-				Calls []StrikeAndData
-				Puts  []StrikeAndData
-			}
-
-			//структура для сортировки колов и путов по серии
-			allSeriesMap := make(map[string]CallsAndPuts)
-
-			//для каждого опциона
-			for i := range list {
-
-				//разобъем Symbol на части
-				parts := strings.Split(list[i].Symbol, "-")
-
-				//переменные
-				currSeries := parts[1]
-				if len(currSeries) == 6 {
-					currSeries = "0" + currSeries
-				}
-				strike := parts[2]
-				optionType := parts[3]
-
-				//если серия опциона отсутствует
-				if _, ok := allSeriesMap[currSeries]; !ok {
-					//добавим новую пустую серию
-					allSeriesMap[currSeries] = CallsAndPuts{}
-				}
-
-				// slog.Warn("Тип опциона", "ExchangeName", b.ExchangeName, "symbol", symbol, "parts[3]", parts[3])
-
-				//достанем текущую серию из map
-				currSeriesData := allSeriesMap[currSeries]
-
-				//проверим тип опциона
-				switch optionType {
-				case "C":
-					// slog.Warn("Добавлен Call")
-					//добавим опцион к Calls
-
-					//создадим локальную структуру опциона
-					localData := StrikeAndData{
-						Strike: strike,
-						Data:   list[i],
-					}
-
-					//запишем данные опциона в Calls
-					currSeriesData.Calls = append(currSeriesData.Calls, localData)
-				case "P":
-					// slog.Warn("Добавлен Put")
-
-					//создадим локальную структуру опциона
-					localData := StrikeAndData{
-						Strike: strike,
-						Data:   list[i],
-					}
-
-					//запишем данные опциона в Puts
-					currSeriesData.Puts = append(currSeriesData.Puts, localData)
-				}
-
-				//записываем обновленную серию обратно в map
-				allSeriesMap[currSeries] = currSeriesData
-
-				// slog.Warn("Получены данные по опционам", "ExchangeName", b.ExchangeName, "symbol", symbol, "currSeriesData", currSeriesData)
-
-			}
-
-			// slog.Warn("Получены данные по опционам", "ExchangeName", b.ExchangeName, "symbol", symbol, "allSeriesMap", allSeriesMap)
-
-			var localAllOptionsTickers []shared.TickersDataOptions
-
-			//для каждой серии
-			for series := range allSeriesMap {
-
-				//найдем время до экспирации
-				if len(series) != 7 {
-					slog.Error("Неверная длина строки series", "error", err, "series", series)
-					return
-				}
-
-				// Приводим "05NOV26" к "05Nov26" для корректного парсинга шаблоном Go
-				formattedSeries := series[:2] + strings.ToUpper(series[2:3]) + strings.ToLower(series[3:5]) + series[5:]
-
-				// Парсим дату по шаблону DDMMMYY
-				parsedDate, err := time.Parse("02Jan06", formattedSeries)
+				//выполним запрос
+				resp, err := http.Get(url)
 				if err != nil {
-					slog.Error("Ошибка парсинга даты", "error", err)
+					slog.Error("Ошбика Get запроса %s: %w", url, err)
+					return
+				}
+				defer resp.Body.Close()
+
+				//структура каждого опциона
+				type OptionItem struct {
+					Symbol                 string `json:"symbol"`
+					Bid1Price              string `json:"bid1Price"`
+					Bid1Size               string `json:"bid1Size"`
+					Bid1Iv                 string `json:"bid1Iv"`
+					Ask1Price              string `json:"ask1Price"`
+					Ask1Size               string `json:"ask1Size"`
+					Ask1Iv                 string `json:"ask1Iv"`
+					LastPrice              string `json:"lastPrice"`
+					HighPrice24h           string `json:"highPrice24h"`
+					LowPrice24h            string `json:"lowPrice24h"`
+					MarkPrice              string `json:"markPrice"`
+					IndexPrice             string `json:"indexPrice"`
+					MarkIv                 string `json:"markIv"`
+					UnderlyingPrice        string `json:"underlyingPrice"`
+					OpenInterest           string `json:"openInterest"`
+					Turnover24h            string `json:"turnover24h"`
+					Volume24h              string `json:"volume24h"`
+					TotalVolume            string `json:"totalVolume"`
+					TotalTurnover          string `json:"totalTurnover"`
+					Delta                  string `json:"delta"`
+					Gamma                  string `json:"gamma"`
+					Vega                   string `json:"vega"`
+					Theta                  string `json:"theta"`
+					PredictedDeliveryPrice string `json:"predictedDeliveryPrice"`
+					Change24h              string `json:"change24h"`
+				}
+
+				//короткая структура для ответа
+				type OptionsResponse struct {
+					Result struct {
+						List []OptionItem `json:"list"`
+					} `json:"result"`
+				}
+
+				// создаем переменную для ответа
+				var optionsTickers OptionsResponse
+
+				// декодируем прямо из сетевого потока
+				if err := json.NewDecoder(resp.Body).Decode(&optionsTickers); err != nil {
+					slog.Error("Ошибка парсинга JSON options", "url", url, "error", err)
 					return
 				}
 
-				// Устанавливаем точное время экспирации — 08:00:00 UTC
-				expiryTime := time.Date(
-					parsedDate.Year(), parsedDate.Month(), parsedDate.Day(),
-					8, 0, 0, 0, time.UTC,
-				)
+				list := optionsTickers.Result.List
+				// slog.Warn("Ответ", "list", list)
 
-				//если серия опционов действующая
-				if time.Now().Before(expiryTime) {
+				if len(list) == 0 {
+					slog.Error("Ошибка option tickers: получен пустой список list от Bybit", "ExchangeName", b.ExchangeName)
+					return
+				}
 
-					var underlyingPrice string
+				//цена индекса строка - потом отдадим в TickersData
+				// indexPriceStr := list[len(list)-1].IndexPrice
+				//возщьмем цену индекса - она определена ранее как perpetual.markPrice
+				exchange.AllSymbols[symbol].TickersData.Lock()
+				indexPriceStr := exchange.AllSymbols[symbol].TickersData.IndexPrice
+				exchange.AllSymbols[symbol].TickersData.Unlock()
 
-					//если цена форварда не определена
-					if underlyingPrice == "" {
-						//цена форварда возьмем по первому колу
-						underlyingPrice = allSeriesMap[series].Calls[0].Data.UnderlyingPrice
+				//получим цену индекса для расчетов числом из данных первого опциона
+				indexPrice, err := strconv.ParseFloat(indexPriceStr, 64)
+				if err != nil {
+					indexPrice = 0
+				}
 
-						// slog.Error("Цена форварда", "underlyingPrice", underlyingPrice)
+				// slog.Warn("Получены данные по опционам", "ExchangeName", b.ExchangeName, "symbol", symbol, "rawOptionsData", rawOptionsData)
+
+				//страйк и дата - иначе страйк опциона теряется
+				type StrikeAndData struct {
+					Strike string
+					Data   OptionItem
+				}
+
+				//структура колов и путов отдельно
+				type CallsAndPuts struct {
+					Calls []StrikeAndData
+					Puts  []StrikeAndData
+				}
+
+				//структура для сортировки колов и путов по серии
+				allSeriesMap := make(map[string]CallsAndPuts)
+
+				//для каждого опциона
+				for i := range list {
+
+					//разобъем Symbol на части
+					parts := strings.Split(list[i].Symbol, "-")
+
+					//переменные
+					currSeries := parts[1]
+					if len(currSeries) == 6 {
+						currSeries = "0" + currSeries
+					}
+					strike := parts[2]
+					optionType := parts[3]
+
+					//если серия опциона отсутствует
+					if _, ok := allSeriesMap[currSeries]; !ok {
+						//добавим новую пустую серию
+						allSeriesMap[currSeries] = CallsAndPuts{}
 					}
 
-					//массив трайков
-					var allStrikes []string
+					// slog.Warn("Тип опциона", "ExchangeName", b.ExchangeName, "symbol", symbol, "parts[3]", parts[3])
 
-					//соберем все страйки их опционов Call
-					for j := range allSeriesMap[series].Calls {
-						allStrikes = append(allStrikes, allSeriesMap[series].Calls[j].Strike)
+					//достанем текущую серию из map
+					currSeriesData := allSeriesMap[currSeries]
+
+					//проверим тип опциона
+					switch optionType {
+					case "C":
+						// slog.Warn("Добавлен Call")
+						//добавим опцион к Calls
+
+						//создадим локальную структуру опциона
+						localData := StrikeAndData{
+							Strike: strike,
+							Data:   list[i],
+						}
+
+						//запишем данные опциона в Calls
+						currSeriesData.Calls = append(currSeriesData.Calls, localData)
+					case "P":
+						// slog.Warn("Добавлен Put")
+
+						//создадим локальную структуру опциона
+						localData := StrikeAndData{
+							Strike: strike,
+							Data:   list[i],
+						}
+
+						//запишем данные опциона в Puts
+						currSeriesData.Puts = append(currSeriesData.Puts, localData)
 					}
 
-					//сортируем страйки по возрастанию
-					slices.SortFunc(allStrikes, func(a, b string) int {
-						valA, _ := strconv.ParseFloat(a, 64)
-						valB, _ := strconv.ParseFloat(b, 64)
+					//записываем обновленную серию обратно в map
+					allSeriesMap[currSeries] = currSeriesData
 
-						if valA < valB {
-							return -1 // a должно идти перед b
-						}
-						if valA > valB {
-							return 1 // a должно идти после b
-						}
-						return 0 // значения равны
-					})
+					// slog.Warn("Получены данные по опционам", "ExchangeName", b.ExchangeName, "symbol", symbol, "currSeriesData", currSeriesData)
 
-					// slog.Warn("Получены страйки", "ExchangeName", b.ExchangeName, "series", series, "allStrikes", allStrikes)
+				}
 
-					//длина массива всех страйков
-					lenAllStrikes := len(allStrikes)
+				// slog.Warn("Получены данные по опционам", "ExchangeName", b.ExchangeName, "symbol", symbol, "allSeriesMap", allSeriesMap)
 
-					//инициализируем локальную структуру с длиной данных lenAllStrikes
-					localOptionsLines := shared.OptionsLines{
-						Strikes: make([]string, lenAllStrikes),
+				var localAllOptionsTickers []shared.TickersDataOptions
 
-						Cmark: make([]string, lenAllStrikes),
-						Pmark: make([]string, lenAllStrikes),
-						Cask:  make([]string, lenAllStrikes),
-						Pask:  make([]string, lenAllStrikes),
-						Cbid:  make([]string, lenAllStrikes),
-						Pbid:  make([]string, lenAllStrikes),
+				//для каждой серии
+				for series := range allSeriesMap {
 
-						// Cspread: make([]string, lenAllStrikes),
-						// Pspread: make([]string, lenAllStrikes),
-
-						Cdelta: make([]string, lenAllStrikes),
-						Pdelta: make([]string, lenAllStrikes),
-						Cgamma: make([]string, lenAllStrikes),
-						Pgamma: make([]string, lenAllStrikes),
-						Cvega:  make([]string, lenAllStrikes),
-						Pvega:  make([]string, lenAllStrikes),
-						Ctheta: make([]string, lenAllStrikes),
-						Ptheta: make([]string, lenAllStrikes),
-
-						Coi:   make([]string, lenAllStrikes),
-						Poi:   make([]string, lenAllStrikes),
-						Ctv:   make([]string, lenAllStrikes),
-						Ptv:   make([]string, lenAllStrikes),
-						Cv24h: make([]string, lenAllStrikes),
-						Pv24h: make([]string, lenAllStrikes),
-
-						CaskIv: make([]string, lenAllStrikes),
-						PaskIv: make([]string, lenAllStrikes),
-						CbidIv: make([]string, lenAllStrikes),
-						PbidIv: make([]string, lenAllStrikes),
-						MarkIv: make([]string, lenAllStrikes),
-
-						// Cgex:   make([]string, lenAllStrikes),
-						// Pgex:   make([]string, lenAllStrikes),
-						// Netgex: make([]string, lenAllStrikes),
-
-						// CFeeM: make([]string, lenAllStrikes),
-						// PFeeM: make([]string, lenAllStrikes),
-						// CFeeT: make([]string, lenAllStrikes),
-						// PFeeT: make([]string, lenAllStrikes),
+					//найдем время до экспирации
+					if len(series) != 7 {
+						slog.Error("Неверная длина строки series", "error", err, "series", series)
+						return
 					}
 
-					//передадим страйки
-					copy(localOptionsLines.Strikes, allStrikes)
+					// Приводим "05NOV26" к "05Nov26" для корректного парсинга шаблоном Go
+					formattedSeries := series[:2] + strings.ToUpper(series[2:3]) + strings.ToLower(series[3:5]) + series[5:]
 
-					//для каждого опциона call
-					for j := range allSeriesMap[series].Calls {
-
-						//индекс страйка
-						var strikeIndex int
-
-						//для каждого страйка в данных по страйкам
-						for k := range localOptionsLines.Strikes {
-
-							//если страйки совпадают
-							if allSeriesMap[series].Calls[j].Strike == localOptionsLines.Strikes[k] {
-								//запишем индекс страйка
-								strikeIndex = k
-								break
-							}
-						}
-
-						//перепишем данные Call опциона в соответствии с индексом
-						localOptionsLines.Cmark[strikeIndex] = allSeriesMap[series].Calls[j].Data.MarkPrice
-						localOptionsLines.Cask[strikeIndex] = allSeriesMap[series].Calls[j].Data.Ask1Price
-						localOptionsLines.Cbid[strikeIndex] = allSeriesMap[series].Calls[j].Data.Bid1Price
-
-						localOptionsLines.Cdelta[strikeIndex] = allSeriesMap[series].Calls[j].Data.Delta
-						localOptionsLines.Cgamma[strikeIndex] = allSeriesMap[series].Calls[j].Data.Gamma
-						localOptionsLines.Cvega[strikeIndex] = allSeriesMap[series].Calls[j].Data.Vega
-						localOptionsLines.Ctheta[strikeIndex] = allSeriesMap[series].Calls[j].Data.Theta
-
-						localOptionsLines.Coi[strikeIndex] = allSeriesMap[series].Calls[j].Data.OpenInterest
-						localOptionsLines.Ctv[strikeIndex] = allSeriesMap[series].Calls[j].Data.TotalVolume
-						localOptionsLines.Cv24h[strikeIndex] = allSeriesMap[series].Calls[j].Data.Volume24h
-
-						localOptionsLines.CaskIv[strikeIndex] = allSeriesMap[series].Calls[j].Data.Ask1Iv
-						localOptionsLines.CbidIv[strikeIndex] = allSeriesMap[series].Calls[j].Data.Bid1Iv
-
-						//передадим линию MarkIv
-						localOptionsLines.MarkIv[strikeIndex] = allSeriesMap[series].Calls[j].Data.MarkIv
-
-						//переведем аск в число
-						// cAsk, err := strconv.ParseFloat(localOptionsLines.Cask[strikeIndex], 64)
-						// if err != nil {
-						// 	cAsk = optionsTickSize
-						// }
-
-						// // Считаем комиссию (получаем float64)
-						// feeM := math.Min((float64(exchange.FeeRates.Options.MakerFeeRate)/100)*indexPrice, (float64(exchange.FeeRates.Options.MaxPartRate)/100)*cAsk)
-						// feeT := math.Min((float64(exchange.FeeRates.Options.TakerFeeRate)/100)*indexPrice, (float64(exchange.FeeRates.Options.MaxPartRate)/100)*cAsk)
-
-						// // Конвертируем float64 в string и сохраняем (в формате с плавающей точкой, авто-точность)
-						// localOptionsLines.CFeeM[strikeIndex] = strconv.FormatFloat(feeM, 'f', -1, 64)
-						// localOptionsLines.CFeeT[strikeIndex] = strconv.FormatFloat(feeT, 'f', -1, 64)
-
+					// Парсим дату по шаблону DDMMMYY
+					parsedDate, err := time.Parse("02Jan06", formattedSeries)
+					if err != nil {
+						slog.Error("Ошибка парсинга даты", "error", err)
+						return
 					}
 
-					//для каждого опциона put
-					for j := range allSeriesMap[series].Puts {
+					// Устанавливаем точное время экспирации — 08:00:00 UTC
+					expiryTime := time.Date(
+						parsedDate.Year(), parsedDate.Month(), parsedDate.Day(),
+						8, 0, 0, 0, time.UTC,
+					)
 
-						//индекс страйка
-						var strikeIndex int
+					//если серия опционов действующая
+					if time.Now().Before(expiryTime) {
 
-						//для каждого страйка в данных по страйкам
-						for k := range localOptionsLines.Strikes {
-							//если страйки совпадают
-							if allSeriesMap[series].Puts[j].Strike == localOptionsLines.Strikes[k] {
-								//запишем индекс страйка
-								strikeIndex = k
-								break
-							}
+						var underlyingPrice string
+
+						//если цена форварда не определена
+						if underlyingPrice == "" {
+							//цена форварда возьмем по первому колу
+							underlyingPrice = allSeriesMap[series].Calls[0].Data.UnderlyingPrice
+
+							// slog.Error("Цена форварда", "underlyingPrice", underlyingPrice)
 						}
 
-						//перепишем данные Put опциона в соответствии с индексом
-						localOptionsLines.Pmark[strikeIndex] = allSeriesMap[series].Puts[j].Data.MarkPrice
-						localOptionsLines.Pask[strikeIndex] = allSeriesMap[series].Puts[j].Data.Ask1Price
-						localOptionsLines.Pbid[strikeIndex] = allSeriesMap[series].Puts[j].Data.Bid1Price
+						//массив трайков
+						var allStrikes []string
 
-						localOptionsLines.Pdelta[strikeIndex] = allSeriesMap[series].Puts[j].Data.Delta
-						localOptionsLines.Pgamma[strikeIndex] = allSeriesMap[series].Puts[j].Data.Gamma
-						localOptionsLines.Pvega[strikeIndex] = allSeriesMap[series].Puts[j].Data.Vega
-						localOptionsLines.Ptheta[strikeIndex] = allSeriesMap[series].Puts[j].Data.Theta
-
-						localOptionsLines.Poi[strikeIndex] = allSeriesMap[series].Puts[j].Data.OpenInterest
-						localOptionsLines.Ptv[strikeIndex] = allSeriesMap[series].Puts[j].Data.TotalVolume
-						localOptionsLines.Pv24h[strikeIndex] = allSeriesMap[series].Puts[j].Data.Volume24h
-
-						localOptionsLines.PaskIv[strikeIndex] = allSeriesMap[series].Puts[j].Data.Ask1Iv
-						localOptionsLines.PbidIv[strikeIndex] = allSeriesMap[series].Puts[j].Data.Bid1Iv
-
-						//MarkIv не пишем
-
-						//спарсим pAsk
-						// pAsk, err := strconv.ParseFloat(localOptionsLines.Cask[strikeIndex], 64)
-						// if err != nil {
-						// 	pAsk = optionsTickSize
-						// }
-
-						// // Считаем комиссию (получаем float64)
-						// feeM := math.Min((float64(exchange.FeeRates.Options.MakerFeeRate)/100)*indexPrice, (float64(exchange.FeeRates.Options.MaxPartRate)/100)*pAsk)
-						// feeT := math.Min((float64(exchange.FeeRates.Options.TakerFeeRate)/100)*indexPrice, (float64(exchange.FeeRates.Options.MaxPartRate)/100)*pAsk)
-
-						// // Конвертируем float64 в string и сохраняем (в формате с плавающей точкой, авто-точность)
-						// localOptionsLines.PFeeM[strikeIndex] = strconv.FormatFloat(feeM, 'f', -1, 64)
-						// localOptionsLines.PFeeT[strikeIndex] = strconv.FormatFloat(feeT, 'f', -1, 64)
-
-					}
-
-					// slog.Warn("Получены страйки", "ExchangeName", b.ExchangeName, "series", series, "localOptionsLines", localOptionsLines)
-
-					//минимум линии и IV для 25 дельты
-					var minMarkIvStr [2]string
-					var indexPriceIvStr string
-					var callIv25DeltaStr [2]string
-					var putIv25DeltaStr [2]string
-					var skewIv25DeltaStr string
-
-					//если линия MarkIv не нулевая
-					if len(localOptionsLines.MarkIv) > 0 {
-
-						//создадим начальные массивы требуемых данных во float64
-						strikesFloatArr := make([]float64, len(localOptionsLines.Strikes))
-						markIvFloatArr := make([]float64, len(localOptionsLines.MarkIv))
-						cDeltaFloatArr := make([]float64, len(localOptionsLines.Cdelta))
-						pDeltaFloatArr := make([]float64, len(localOptionsLines.Pdelta))
-
-						for j := range localOptionsLines.Strikes {
-							// переведем необходимые линии в числа
-							strikesFloatArr[j], err = strconv.ParseFloat(localOptionsLines.Strikes[j], 64)
-							if err != nil {
-								strikesFloatArr[j] = 0.0
-							}
-							markIvFloatArr[j], err = strconv.ParseFloat(localOptionsLines.MarkIv[j], 64)
-							if err != nil {
-								markIvFloatArr[j] = 0.0
-							}
-							cDeltaFloatArr[j], err = strconv.ParseFloat(localOptionsLines.Cdelta[j], 64)
-							if err != nil {
-								cDeltaFloatArr[j] = 0.0
-							}
-							pDeltaFloatArr[j], err = strconv.ParseFloat(localOptionsLines.Pdelta[j], 64)
-							if err != nil {
-								pDeltaFloatArr[j] = 0.0
-							}
+						//соберем все страйки их опционов Call
+						for j := range allSeriesMap[series].Calls {
+							allStrikes = append(allStrikes, allSeriesMap[series].Calls[j].Strike)
 						}
 
-						//первое значение макс float64
-						minMarkIv := math.MaxFloat64
-						minMarkIvIndex := 0
-						// slog.Warn("Debug", "ExchangeName", b.ExchangeName, "symbol", symbol, "localOptionsLines.MarkIv", localOptionsLines.MarkIv)
-						//********** minMarkIv **********
+						//сортируем страйки по возрастанию
+						slices.SortFunc(allStrikes, func(a, b string) int {
+							valA, _ := strconv.ParseFloat(a, 64)
+							valB, _ := strconv.ParseFloat(b, 64)
 
-						//найдем minMarkIv
-						for j := range markIvFloatArr {
-
-							// Если текущее число меньше сохраненного минимума, обновляем минимум
-							if markIvFloatArr[j] < minMarkIv {
-								//сохраним числовое значение
-								minMarkIv = markIvFloatArr[j]
-								minMarkIvIndex = j
+							if valA < valB {
+								return -1 // a должно идти перед b
 							}
+							if valA > valB {
+								return 1 // a должно идти после b
+							}
+							return 0 // значения равны
+						})
+
+						// slog.Warn("Получены страйки", "ExchangeName", b.ExchangeName, "series", series, "allStrikes", allStrikes)
+
+						//длина массива всех страйков
+						lenAllStrikes := len(allStrikes)
+
+						//инициализируем локальную структуру с длиной данных lenAllStrikes
+						localOptionsLines := shared.OptionsLines{
+							Strikes: make([]string, lenAllStrikes),
+
+							Cmark: make([]string, lenAllStrikes),
+							Pmark: make([]string, lenAllStrikes),
+							Cask:  make([]string, lenAllStrikes),
+							Pask:  make([]string, lenAllStrikes),
+							Cbid:  make([]string, lenAllStrikes),
+							Pbid:  make([]string, lenAllStrikes),
+
+							// Cspread: make([]string, lenAllStrikes),
+							// Pspread: make([]string, lenAllStrikes),
+
+							Cdelta: make([]string, lenAllStrikes),
+							Pdelta: make([]string, lenAllStrikes),
+							Cgamma: make([]string, lenAllStrikes),
+							Pgamma: make([]string, lenAllStrikes),
+							Cvega:  make([]string, lenAllStrikes),
+							Pvega:  make([]string, lenAllStrikes),
+							Ctheta: make([]string, lenAllStrikes),
+							Ptheta: make([]string, lenAllStrikes),
+
+							Coi:   make([]string, lenAllStrikes),
+							Poi:   make([]string, lenAllStrikes),
+							Ctv:   make([]string, lenAllStrikes),
+							Ptv:   make([]string, lenAllStrikes),
+							Cv24h: make([]string, lenAllStrikes),
+							Pv24h: make([]string, lenAllStrikes),
+
+							CaskIv: make([]string, lenAllStrikes),
+							PaskIv: make([]string, lenAllStrikes),
+							CbidIv: make([]string, lenAllStrikes),
+							PbidIv: make([]string, lenAllStrikes),
+							MarkIv: make([]string, lenAllStrikes),
+
+							// Cgex:   make([]string, lenAllStrikes),
+							// Pgex:   make([]string, lenAllStrikes),
+							// Netgex: make([]string, lenAllStrikes),
+
+							// CFeeM: make([]string, lenAllStrikes),
+							// PFeeM: make([]string, lenAllStrikes),
+							// CFeeT: make([]string, lenAllStrikes),
+							// PFeeT: make([]string, lenAllStrikes),
 						}
 
-						//сохраним найденное значение в массиве строк
-						minMarkIvStr = [2]string{localOptionsLines.Strikes[minMarkIvIndex], localOptionsLines.MarkIv[minMarkIvIndex]}
+						//передадим страйки
+						copy(localOptionsLines.Strikes, allStrikes)
 
-						//********** IndexPriceIv **********
+						//для каждого опциона call
+						for j := range allSeriesMap[series].Calls {
 
-						interpolatedMarkIv := 0.0
+							//индекс страйка
+							var strikeIndex int
 
-						//пройдемся по массиву страйков
-						for j := 1; j < len(strikesFloatArr); j++ {
-							//если цена индекса находиться между двумя страйками
-							if strikesFloatArr[j-1] <= indexPrice && strikesFloatArr[j] >= indexPrice {
+							//для каждого страйка в данных по страйкам
+							for k := range localOptionsLines.Strikes {
 
-								//запишем IV с защитой от деления на 0
-								if strikesFloatArr[j] != strikesFloatArr[j-1] {
-									weight := (indexPrice - strikesFloatArr[j-1]) / (strikesFloatArr[j] - strikesFloatArr[j-1])
-									interpolatedMarkIv = markIvFloatArr[j-1] + weight*(markIvFloatArr[j]-markIvFloatArr[j-1])
-								} else {
-									interpolatedMarkIv = markIvFloatArr[j-1]
+								//если страйки совпадают
+								if allSeriesMap[series].Calls[j].Strike == localOptionsLines.Strikes[k] {
+									//запишем индекс страйка
+									strikeIndex = k
+									break
 								}
-
-								break
 							}
+
+							//перепишем данные Call опциона в соответствии с индексом
+							localOptionsLines.Cmark[strikeIndex] = allSeriesMap[series].Calls[j].Data.MarkPrice
+							localOptionsLines.Cask[strikeIndex] = allSeriesMap[series].Calls[j].Data.Ask1Price
+							localOptionsLines.Cbid[strikeIndex] = allSeriesMap[series].Calls[j].Data.Bid1Price
+
+							localOptionsLines.Cdelta[strikeIndex] = allSeriesMap[series].Calls[j].Data.Delta
+							localOptionsLines.Cgamma[strikeIndex] = allSeriesMap[series].Calls[j].Data.Gamma
+							localOptionsLines.Cvega[strikeIndex] = allSeriesMap[series].Calls[j].Data.Vega
+							localOptionsLines.Ctheta[strikeIndex] = allSeriesMap[series].Calls[j].Data.Theta
+
+							localOptionsLines.Coi[strikeIndex] = allSeriesMap[series].Calls[j].Data.OpenInterest
+							localOptionsLines.Ctv[strikeIndex] = allSeriesMap[series].Calls[j].Data.TotalVolume
+							localOptionsLines.Cv24h[strikeIndex] = allSeriesMap[series].Calls[j].Data.Volume24h
+
+							localOptionsLines.CaskIv[strikeIndex] = allSeriesMap[series].Calls[j].Data.Ask1Iv
+							localOptionsLines.CbidIv[strikeIndex] = allSeriesMap[series].Calls[j].Data.Bid1Iv
+
+							//передадим линию MarkIv
+							localOptionsLines.MarkIv[strikeIndex] = allSeriesMap[series].Calls[j].Data.MarkIv
+
+							//переведем аск в число
+							// cAsk, err := strconv.ParseFloat(localOptionsLines.Cask[strikeIndex], 64)
+							// if err != nil {
+							// 	cAsk = optionsTickSize
+							// }
+
+							// // Считаем комиссию (получаем float64)
+							// feeM := math.Min((float64(exchange.FeeRates.Options.MakerFeeRate)/100)*indexPrice, (float64(exchange.FeeRates.Options.MaxPartRate)/100)*cAsk)
+							// feeT := math.Min((float64(exchange.FeeRates.Options.TakerFeeRate)/100)*indexPrice, (float64(exchange.FeeRates.Options.MaxPartRate)/100)*cAsk)
+
+							// // Конвертируем float64 в string и сохраняем (в формате с плавающей точкой, авто-точность)
+							// localOptionsLines.CFeeM[strikeIndex] = strconv.FormatFloat(feeM, 'f', -1, 64)
+							// localOptionsLines.CFeeT[strikeIndex] = strconv.FormatFloat(feeT, 'f', -1, 64)
+
 						}
 
-						indexPriceIvStr = strconv.FormatFloat(interpolatedMarkIv, 'f', 4, 64)
+						//для каждого опциона put
+						for j := range allSeriesMap[series].Puts {
 
-						//********* callIv25DeltaStr putIv25DeltaStr skewIv25DeltaStr ***********
+							//индекс страйка
+							var strikeIndex int
 
-						// Начальные индексы
-						callIv25DeltaIndex := 0
-						putIv25DeltaIndex := 0
-
-						// Начальные отклонения от 0.25
-						minCallDeltaDiff := math.Abs(0.25 - cDeltaFloatArr[0])
-						minPutDeltaDiff := math.Abs(0.25 - math.Abs(pDeltaFloatArr[0]))
-
-						for j := 1; j < len(markIvFloatArr); j++ {
-							// Текущие отклонения от 0.25
-							currCallDeltaDiff := math.Abs(0.25 - cDeltaFloatArr[j])
-							currPutDeltaDiff := math.Abs(0.25 - math.Abs(pDeltaFloatArr[j]))
-
-							// Если текущее отклонение меньше минимального — обновляем и индекс, и минимум
-							if currCallDeltaDiff < minCallDeltaDiff {
-								minCallDeltaDiff = currCallDeltaDiff
-								callIv25DeltaIndex = j
+							//для каждого страйка в данных по страйкам
+							for k := range localOptionsLines.Strikes {
+								//если страйки совпадают
+								if allSeriesMap[series].Puts[j].Strike == localOptionsLines.Strikes[k] {
+									//запишем индекс страйка
+									strikeIndex = k
+									break
+								}
 							}
-							if currPutDeltaDiff < minPutDeltaDiff {
-								minPutDeltaDiff = currPutDeltaDiff
-								putIv25DeltaIndex = j
-							}
+
+							//перепишем данные Put опциона в соответствии с индексом
+							localOptionsLines.Pmark[strikeIndex] = allSeriesMap[series].Puts[j].Data.MarkPrice
+							localOptionsLines.Pask[strikeIndex] = allSeriesMap[series].Puts[j].Data.Ask1Price
+							localOptionsLines.Pbid[strikeIndex] = allSeriesMap[series].Puts[j].Data.Bid1Price
+
+							localOptionsLines.Pdelta[strikeIndex] = allSeriesMap[series].Puts[j].Data.Delta
+							localOptionsLines.Pgamma[strikeIndex] = allSeriesMap[series].Puts[j].Data.Gamma
+							localOptionsLines.Pvega[strikeIndex] = allSeriesMap[series].Puts[j].Data.Vega
+							localOptionsLines.Ptheta[strikeIndex] = allSeriesMap[series].Puts[j].Data.Theta
+
+							localOptionsLines.Poi[strikeIndex] = allSeriesMap[series].Puts[j].Data.OpenInterest
+							localOptionsLines.Ptv[strikeIndex] = allSeriesMap[series].Puts[j].Data.TotalVolume
+							localOptionsLines.Pv24h[strikeIndex] = allSeriesMap[series].Puts[j].Data.Volume24h
+
+							localOptionsLines.PaskIv[strikeIndex] = allSeriesMap[series].Puts[j].Data.Ask1Iv
+							localOptionsLines.PbidIv[strikeIndex] = allSeriesMap[series].Puts[j].Data.Bid1Iv
+
+							//MarkIv не пишем
+
+							//спарсим pAsk
+							// pAsk, err := strconv.ParseFloat(localOptionsLines.Cask[strikeIndex], 64)
+							// if err != nil {
+							// 	pAsk = optionsTickSize
+							// }
+
+							// // Считаем комиссию (получаем float64)
+							// feeM := math.Min((float64(exchange.FeeRates.Options.MakerFeeRate)/100)*indexPrice, (float64(exchange.FeeRates.Options.MaxPartRate)/100)*pAsk)
+							// feeT := math.Min((float64(exchange.FeeRates.Options.TakerFeeRate)/100)*indexPrice, (float64(exchange.FeeRates.Options.MaxPartRate)/100)*pAsk)
+
+							// // Конвертируем float64 в string и сохраняем (в формате с плавающей точкой, авто-точность)
+							// localOptionsLines.PFeeM[strikeIndex] = strconv.FormatFloat(feeM, 'f', -1, 64)
+							// localOptionsLines.PFeeT[strikeIndex] = strconv.FormatFloat(feeT, 'f', -1, 64)
+
 						}
 
-						// Применяем найденные значения
-						callIv25DeltaStr = [2]string{localOptionsLines.Strikes[callIv25DeltaIndex], localOptionsLines.MarkIv[callIv25DeltaIndex]}
-						putIv25DeltaStr = [2]string{localOptionsLines.Strikes[putIv25DeltaIndex], localOptionsLines.MarkIv[putIv25DeltaIndex]}
+						// slog.Warn("Получены страйки", "ExchangeName", b.ExchangeName, "series", series, "localOptionsLines", localOptionsLines)
 
-						// Просчитываем Skew по IV (Call IV -Put IV)
-						skewVal := markIvFloatArr[callIv25DeltaIndex] - markIvFloatArr[putIv25DeltaIndex]
-						skewIv25DeltaStr = strconv.FormatFloat(skewVal, 'f', 4, 64)
+						//минимум линии и IV для 25 дельты
+						var minMarkIvStr [2]string
+						var indexPriceIvStr string
+						var callIv25DeltaStr [2]string
+						var putIv25DeltaStr [2]string
+						var skewIv25DeltaStr string
 
+						//если линия MarkIv не нулевая
+						if len(localOptionsLines.MarkIv) > 0 {
+
+							//создадим начальные массивы требуемых данных во float64
+							strikesFloatArr := make([]float64, len(localOptionsLines.Strikes))
+							markIvFloatArr := make([]float64, len(localOptionsLines.MarkIv))
+							cDeltaFloatArr := make([]float64, len(localOptionsLines.Cdelta))
+							pDeltaFloatArr := make([]float64, len(localOptionsLines.Pdelta))
+
+							for j := range localOptionsLines.Strikes {
+								// переведем необходимые линии в числа
+								strikesFloatArr[j], err = strconv.ParseFloat(localOptionsLines.Strikes[j], 64)
+								if err != nil {
+									strikesFloatArr[j] = 0.0
+								}
+								markIvFloatArr[j], err = strconv.ParseFloat(localOptionsLines.MarkIv[j], 64)
+								if err != nil {
+									markIvFloatArr[j] = 0.0
+								}
+								cDeltaFloatArr[j], err = strconv.ParseFloat(localOptionsLines.Cdelta[j], 64)
+								if err != nil {
+									cDeltaFloatArr[j] = 0.0
+								}
+								pDeltaFloatArr[j], err = strconv.ParseFloat(localOptionsLines.Pdelta[j], 64)
+								if err != nil {
+									pDeltaFloatArr[j] = 0.0
+								}
+							}
+
+							//первое значение макс float64
+							minMarkIv := math.MaxFloat64
+							minMarkIvIndex := 0
+							// slog.Warn("Debug", "ExchangeName", b.ExchangeName, "symbol", symbol, "localOptionsLines.MarkIv", localOptionsLines.MarkIv)
+							//********** minMarkIv **********
+
+							//найдем minMarkIv
+							for j := range markIvFloatArr {
+
+								// Если текущее число меньше сохраненного минимума, обновляем минимум
+								if markIvFloatArr[j] < minMarkIv {
+									//сохраним числовое значение
+									minMarkIv = markIvFloatArr[j]
+									minMarkIvIndex = j
+								}
+							}
+
+							//сохраним найденное значение в массиве строк
+							minMarkIvStr = [2]string{localOptionsLines.Strikes[minMarkIvIndex], localOptionsLines.MarkIv[minMarkIvIndex]}
+
+							//********** IndexPriceIv **********
+
+							interpolatedMarkIv := 0.0
+
+							//пройдемся по массиву страйков
+							for j := 1; j < len(strikesFloatArr); j++ {
+								//если цена индекса находиться между двумя страйками
+								if strikesFloatArr[j-1] <= indexPrice && strikesFloatArr[j] >= indexPrice {
+
+									//запишем IV с защитой от деления на 0
+									if strikesFloatArr[j] != strikesFloatArr[j-1] {
+										weight := (indexPrice - strikesFloatArr[j-1]) / (strikesFloatArr[j] - strikesFloatArr[j-1])
+										interpolatedMarkIv = markIvFloatArr[j-1] + weight*(markIvFloatArr[j]-markIvFloatArr[j-1])
+									} else {
+										interpolatedMarkIv = markIvFloatArr[j-1]
+									}
+
+									break
+								}
+							}
+
+							indexPriceIvStr = strconv.FormatFloat(interpolatedMarkIv, 'f', 4, 64)
+
+							//********* callIv25DeltaStr putIv25DeltaStr skewIv25DeltaStr ***********
+
+							// Начальные индексы
+							callIv25DeltaIndex := 0
+							putIv25DeltaIndex := 0
+
+							// Начальные отклонения от 0.25
+							minCallDeltaDiff := math.Abs(0.25 - cDeltaFloatArr[0])
+							minPutDeltaDiff := math.Abs(0.25 - math.Abs(pDeltaFloatArr[0]))
+
+							for j := 1; j < len(markIvFloatArr); j++ {
+								// Текущие отклонения от 0.25
+								currCallDeltaDiff := math.Abs(0.25 - cDeltaFloatArr[j])
+								currPutDeltaDiff := math.Abs(0.25 - math.Abs(pDeltaFloatArr[j]))
+
+								// Если текущее отклонение меньше минимального — обновляем и индекс, и минимум
+								if currCallDeltaDiff < minCallDeltaDiff {
+									minCallDeltaDiff = currCallDeltaDiff
+									callIv25DeltaIndex = j
+								}
+								if currPutDeltaDiff < minPutDeltaDiff {
+									minPutDeltaDiff = currPutDeltaDiff
+									putIv25DeltaIndex = j
+								}
+							}
+
+							// Применяем найденные значения
+							callIv25DeltaStr = [2]string{localOptionsLines.Strikes[callIv25DeltaIndex], localOptionsLines.MarkIv[callIv25DeltaIndex]}
+							putIv25DeltaStr = [2]string{localOptionsLines.Strikes[putIv25DeltaIndex], localOptionsLines.MarkIv[putIv25DeltaIndex]}
+
+							// Просчитываем Skew по IV (Call IV -Put IV)
+							skewVal := markIvFloatArr[callIv25DeltaIndex] - markIvFloatArr[putIv25DeltaIndex]
+							skewIv25DeltaStr = strconv.FormatFloat(skewVal, 'f', 4, 64)
+
+						}
+
+						//получим gex
+						// for j := range localOptionsLines.Strikes {
+						// 	// Парсим Call OI и Call Gamma
+						// 	cOi, err := strconv.ParseFloat(localOptionsLines.Coi[j], 64)
+						// 	if err != nil {
+						// 		cOi = 0.0
+						// 	}
+						// 	cGamma, err := strconv.ParseFloat(localOptionsLines.Cgamma[j], 64)
+						// 	if err != nil {
+						// 		cGamma = 0.0
+						// 	}
+
+						// 	// Парсим Put OI и Put Gamma
+						// 	pOi, err := strconv.ParseFloat(localOptionsLines.Poi[j], 64)
+						// 	if err != nil {
+						// 		pOi = 0.0
+						// 	}
+						// 	pGamma, err := strconv.ParseFloat(localOptionsLines.Pgamma[j], 64)
+						// 	if err != nil {
+						// 		pGamma = 0.0
+						// 	}
+
+						// 	// Считаем GEX значения
+						// 	callGex := cOi * cGamma
+						// 	putGex := -(pOi * pGamma) // Путы берутся со знаком минус
+						// 	netGex := callGex + putGex
+
+						// 	// Форматируем float64 обратно в string и записываем в результирующую структуру
+						// 	localOptionsLines.Cgex[j] = strconv.FormatFloat(callGex, 'f', 4, 64)
+						// 	localOptionsLines.Pgex[j] = strconv.FormatFloat(putGex, 'f', 4, 64)
+						// 	localOptionsLines.Netgex[j] = strconv.FormatFloat(netGex, 'f', 4, 64)
+						// }
+
+						//просчитаем спреды
+						// for j := range localOptionsLines.Strikes {
+
+						// 	// Парсим Call Ask и Call Bid
+						// 	cAsk, cAskErr := strconv.ParseFloat(localOptionsLines.Cask[j], 64)
+						// 	cBid, cBidErr := strconv.ParseFloat(localOptionsLines.Cbid[j], 64)
+
+						// 	// Парсим Put Ask и Put Bid
+						// 	pAsk, pAskErr := strconv.ParseFloat(localOptionsLines.Pask[j], 64)
+						// 	pBid, pBidErr := strconv.ParseFloat(localOptionsLines.Pbid[j], 64)
+
+						// 	var cSpread, pSpread float64
+
+						// 	// Считаем Call спред, только если обе строки успешно распарсились
+						// 	if cAskErr == nil && cBidErr == nil {
+						// 		cSpread = cAsk - cBid
+						// 	}
+
+						// 	// Считаем Put спред, только если обе строки успешно распарсились
+						// 	if pAskErr == nil && pBidErr == nil {
+						// 		pSpread = pAsk - pBid
+						// 	}
+
+						// 	// Форматируем float64 обратно в string и записываем в результирующую структуру
+						// 	localOptionsLines.Cspread[j] = strconv.FormatFloat(cSpread, 'f', 4, 64)
+						// 	localOptionsLines.Pspread[j] = strconv.FormatFloat(pSpread, 'f', 4, 64)
+						// }
+
+						//заполним данные для текущей серии опционов
+						localOptionsTickers := shared.TickersDataOptions{
+							Symbol:       symbol,
+							Series:       series,
+							ForwardPrice: underlyingPrice,
+							ExpiryTime:   strconv.FormatInt(expiryTime.UnixMilli(), 10),
+
+							MinMarkIv:     minMarkIvStr,
+							IndexPriceIv:  indexPriceIvStr,
+							CallIv25Delta: callIv25DeltaStr,
+							PutIv25Delta:  putIv25DeltaStr,
+							SkewIv25Delta: skewIv25DeltaStr,
+
+							OptionsLines: localOptionsLines,
+						}
+
+						localAllOptionsTickers = append(localAllOptionsTickers, localOptionsTickers)
 					}
 
-					//получим gex
-					// for j := range localOptionsLines.Strikes {
-					// 	// Парсим Call OI и Call Gamma
-					// 	cOi, err := strconv.ParseFloat(localOptionsLines.Coi[j], 64)
-					// 	if err != nil {
-					// 		cOi = 0.0
-					// 	}
-					// 	cGamma, err := strconv.ParseFloat(localOptionsLines.Cgamma[j], 64)
-					// 	if err != nil {
-					// 		cGamma = 0.0
-					// 	}
-
-					// 	// Парсим Put OI и Put Gamma
-					// 	pOi, err := strconv.ParseFloat(localOptionsLines.Poi[j], 64)
-					// 	if err != nil {
-					// 		pOi = 0.0
-					// 	}
-					// 	pGamma, err := strconv.ParseFloat(localOptionsLines.Pgamma[j], 64)
-					// 	if err != nil {
-					// 		pGamma = 0.0
-					// 	}
-
-					// 	// Считаем GEX значения
-					// 	callGex := cOi * cGamma
-					// 	putGex := -(pOi * pGamma) // Путы берутся со знаком минус
-					// 	netGex := callGex + putGex
-
-					// 	// Форматируем float64 обратно в string и записываем в результирующую структуру
-					// 	localOptionsLines.Cgex[j] = strconv.FormatFloat(callGex, 'f', 4, 64)
-					// 	localOptionsLines.Pgex[j] = strconv.FormatFloat(putGex, 'f', 4, 64)
-					// 	localOptionsLines.Netgex[j] = strconv.FormatFloat(netGex, 'f', 4, 64)
-					// }
-
-					//просчитаем спреды
-					// for j := range localOptionsLines.Strikes {
-
-					// 	// Парсим Call Ask и Call Bid
-					// 	cAsk, cAskErr := strconv.ParseFloat(localOptionsLines.Cask[j], 64)
-					// 	cBid, cBidErr := strconv.ParseFloat(localOptionsLines.Cbid[j], 64)
-
-					// 	// Парсим Put Ask и Put Bid
-					// 	pAsk, pAskErr := strconv.ParseFloat(localOptionsLines.Pask[j], 64)
-					// 	pBid, pBidErr := strconv.ParseFloat(localOptionsLines.Pbid[j], 64)
-
-					// 	var cSpread, pSpread float64
-
-					// 	// Считаем Call спред, только если обе строки успешно распарсились
-					// 	if cAskErr == nil && cBidErr == nil {
-					// 		cSpread = cAsk - cBid
-					// 	}
-
-					// 	// Считаем Put спред, только если обе строки успешно распарсились
-					// 	if pAskErr == nil && pBidErr == nil {
-					// 		pSpread = pAsk - pBid
-					// 	}
-
-					// 	// Форматируем float64 обратно в string и записываем в результирующую структуру
-					// 	localOptionsLines.Cspread[j] = strconv.FormatFloat(cSpread, 'f', 4, 64)
-					// 	localOptionsLines.Pspread[j] = strconv.FormatFloat(pSpread, 'f', 4, 64)
-					// }
-
-					//заполним данные для текущей серии опционов
-					localOptionsTickers := shared.TickersDataOptions{
-						Symbol:       symbol,
-						Series:       series,
-						ForwardPrice: underlyingPrice,
-						ExpiryTime:   strconv.FormatInt(expiryTime.UnixMilli(), 10),
-
-						MinMarkIv:     minMarkIvStr,
-						IndexPriceIv:  indexPriceIvStr,
-						CallIv25Delta: callIv25DeltaStr,
-						PutIv25Delta:  putIv25DeltaStr,
-						SkewIv25Delta: skewIv25DeltaStr,
-
-						OptionsLines: localOptionsLines,
-					}
-
-					localAllOptionsTickers = append(localAllOptionsTickers, localOptionsTickers)
 				}
 
+				//сортируем итоговый результат по полю series по возрастанию времени доставки
+				slices.SortFunc(localAllOptionsTickers, func(a, b shared.TickersDataOptions) int {
+					timeA, errA := convert.SeriesToDeliveryTimeMs(a.Series)
+					timeB, errB := convert.SeriesToDeliveryTimeMs(b.Series)
+
+					if errA != nil {
+						return -1
+					}
+					if errB != nil {
+						return 1
+					}
+
+					if timeA < timeB {
+						return -1
+					}
+					if timeA > timeB {
+						return 1
+					}
+
+					return 0
+
+				})
+
+				//запишем полученные данные
+				exchange.AllSymbols[symbol].TickersData.Lock()
+				// exchange.AllSymbols[symbol].TickersData.IndexPrice = indexPriceStr
+				// exchange.AllSymbols[symbol].TickersData.IndexPrice = indexPrice // цена индекса это цена markPrice из perpetual
+				exchange.AllSymbols[symbol].TickersData.Options = localAllOptionsTickers
+				exchange.AllSymbols[symbol].TickersData.Ts = time.Now()
+				// OptionsLen := len(exchange.AllSymbols[symbol].TickersData.Options)
+				// slog.Error("Получены данные Option", "ExchangeName", b.ExchangeName, "symbol", symbol, "exchange.AllSymbols[symbol].Tikers", exchange.AllSymbols[symbol].TickersData.Options)
+				exchange.AllSymbols[symbol].TickersData.Unlock()
+
+				// slog.Info("Получены данные Option", "ExchangeName", b.ExchangeName, "symbol", symbol, "OptionsLen", OptionsLen)
 			}
+		})
 
-			//сортируем итоговый результат по полю series по возрастанию времени доставки
-			slices.SortFunc(localAllOptionsTickers, func(a, b shared.TickersDataOptions) int {
-				timeA, errA := convert.SeriesToDeliveryTimeMs(a.Series)
-				timeB, errB := convert.SeriesToDeliveryTimeMs(b.Series)
+		//сделаем паузу между запросами
+		time.Sleep(exchange.FetchIntervals.RestDataGetInterval)
 
-				if errA != nil {
-					return -1
-				}
-				if errB != nil {
-					return 1
-				}
-
-				if timeA < timeB {
-					return -1
-				}
-				if timeA > timeB {
-					return 1
-				}
-
-				return 0
-
-			})
-
-			//запишем полученные данные
-			exchange.AllSymbols[symbol].TickersData.Lock()
-			// exchange.AllSymbols[symbol].TickersData.IndexPrice = indexPriceStr
-			// exchange.AllSymbols[symbol].TickersData.IndexPrice = indexPrice // цена индекса это цена markPrice из perpetual
-			exchange.AllSymbols[symbol].TickersData.Options = localAllOptionsTickers
-			exchange.AllSymbols[symbol].TickersData.Ts = time.Now()
-			// OptionsLen := len(exchange.AllSymbols[symbol].TickersData.Options)
-			// slog.Error("Получены данные Option", "ExchangeName", b.ExchangeName, "symbol", symbol, "exchange.AllSymbols[symbol].Tikers", exchange.AllSymbols[symbol].TickersData.Options)
-			exchange.AllSymbols[symbol].TickersData.Unlock()
-
-			// slog.Info("Получены данные Option", "ExchangeName", b.ExchangeName, "symbol", symbol, "OptionsLen", OptionsLen)
-		}
 	}
 
-	endTime := time.Now()
+	// Ждем в отдельной горутине (или прямо здесь), пока ВСЕ запросы реально закончатся
+	go func() {
+		wg.Wait()
+		deltaTime := time.Since(startTime)
+		slog.Warn("Время получения всех tickers data", "ExchangeName", b.ExchangeName, "deltaTime(сек)", deltaTime.Seconds())
+	}()
 
-	//дельта по времени
-	deltaTime := endTime.Sub(startTime)
-
-	slog.Warn("Время получения данных GetTickersDataSequental", "ExchangeName", b.ExchangeName, "deltaTime(сек)", deltaTime.Seconds())
 }
 
 // вспомогательный воркер для отправики сообщений ping
