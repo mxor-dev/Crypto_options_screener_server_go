@@ -780,7 +780,8 @@ func GetRvConeDataSequentalTimer(ctx context.Context, pool *pgxpool.Pool, exchan
 			hasData := len(exchange.AllSymbols[i].RvConeData.ConeLines.DTE) > 0
 			exchange.AllSymbols[i].RvConeData.RUnlock()
 
-			if isActive == true || contract == "" || category == "" || interval == "" {
+			//если конус не активен или отсутствуют необходимые поля
+			if isActive == false || contract == "" || category == "" || interval == "" {
 				continue
 			}
 
