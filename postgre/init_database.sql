@@ -17,3 +17,11 @@ CREATE TABLE kline_data_15m (
     close DOUBLE PRECISION NOT NULL,
     PRIMARY KEY (exchange, contract, open_time)
 );
+
+CREATE TABLE all_rv_cone_data (
+    exchange_name TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    rv_cone_data JSONB NOT NULL,
+    ts BIGINT NOT NULL,
+    PRIMARY KEY (exchange_name, symbol, ts)
+);

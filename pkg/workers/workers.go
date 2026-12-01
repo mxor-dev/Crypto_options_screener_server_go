@@ -382,6 +382,72 @@ func SaveAllTickersDataToDb(ctx context.Context, pool *pgxpool.Pool, exchange *s
 	}
 }
 
+// сохраняет данные RvCone для всех монет указанной биржи
+func SaveAllRvConesDataToDb(ctx context.Context, pool *pgxpool.Pool, exchange *shared.ExchangeData) {
+
+	//переменная для сохранения
+	var rvConeDataToSave shared.RvConeDataToSave
+
+	// Берем текущее время и отбрасываем лишние минуты, секунды и наносекунды до 15 минут
+	ts := time.Now().Truncate(15 * time.Minute).UnixMilli()
+
+	//для каждого символа для данной биржи
+	for i := range exchange.AllSymbols {
+
+		//найдем активен ли конус
+		exchange.AllSymbols[i].RvConeData.Lock()
+		isActive := exchange.AllSymbols[i].RvConeData.IsActive
+		exchange.AllSymbols[i].RvConeData.Unlock()
+
+		//если конус активен
+		if isActive {
+
+			//получим данные для текущего символа
+			exchange.AllSymbols[i].RvConeData.Lock()
+			rvConeDataToSave.Contract = exchange.AllSymbols[i].RvConeData.Contract
+			rvConeDataToSave.Category = exchange.AllSymbols[i].RvConeData.Category
+			rvConeDataToSave.Interval = exchange.AllSymbols[i].RvConeData.Interval
+			rvConeDataToSave.Limit = exchange.AllSymbols[i].RvConeData.Limit
+			rvConeDataToSave.ConeLines = exchange.AllSymbols[i].RvConeData.ConeLines
+			rvConeDataToSave.ForecastLine = exchange.AllSymbols[i].RvConeData.ForecastLine
+
+			// Преобразуем структуру TickersData в JSON ([]byte) для колонки JSONB - делаем внутри lock/unlock
+			rvConeJSON, err := json.Marshal(rvConeDataToSave)
+			if err != nil {
+				slog.Error("Ошибка сериализации rvConeData в JSON", "exchangeName", exchange.ExchangeName, "symbol", exchange.AllSymbols[i].Symbol, "err", err)
+				exchange.AllSymbols[i].RvConeData.Unlock()
+				return
+			}
+			exchange.AllSymbols[i].RvConeData.Unlock()
+
+			query := `
+				INSERT INTO all_rv_cone_data (
+					exchange_name, symbol, rv_cone_data, ts
+				)
+				VALUES ($1, $2, $3, $4)
+				ON CONFLICT (exchange_name, symbol, ts)
+				DO UPDATE SET
+					rv_cone_data = EXCLUDED.rv_cone_data;
+			`
+
+			_, err = pool.Exec(
+				ctx,
+				query,
+				exchange.ExchangeName,
+				exchange.AllSymbols[i].Symbol,
+				rvConeJSON,
+				ts, // int64, полученный через .UnixMilli()
+			)
+			if err != nil {
+				slog.Error("Ошибка при сохранении rv_cone в БД", "exchangeName", exchange.ExchangeName, "symbol", exchange.AllSymbols[i].Symbol, "err", err)
+				return
+			}
+
+			slog.Info("Данные rv_cone сохранены в БД", "exchangeName", exchange.ExchangeName, "symbol", exchange.AllSymbols[i].Symbol)
+		}
+	}
+}
+
 // получение записи из таблицы бд tickersData
 func GetTickerDataFromDb(ctx context.Context, pool *pgxpool.Pool, exchangeName, symbol string, ts int64) (*shared.TickersDataToSave, error) {
 
@@ -391,6 +457,34 @@ func GetTickerDataFromDb(ctx context.Context, pool *pgxpool.Pool, exchangeName, 
 	query := `
 		SELECT tickers_data
 		FROM all_tickers_data
+		WHERE exchange_name = $1 AND symbol = $2 AND ts = $3;
+	`
+
+	var rawJSON []byte
+
+	err := pool.QueryRow(ctx, query, exchangeName, symbol, ts).Scan(&rawJSON)
+	if err != nil {
+		// Если запись не найдена, pgx вернет pgx.ErrNoRows
+		return nil, err
+	}
+
+	// Распаковываем JSONB обратно в Go-структуру
+	if err := json.Unmarshal(rawJSON, &output); err != nil {
+		return nil, err
+	}
+
+	return &output, nil
+}
+
+// получение записи из таблицы бд RvConeData
+func GetRvConeDataFromDb(ctx context.Context, pool *pgxpool.Pool, exchangeName, symbol string, ts int64) (*shared.RvConeDataToSave, error) {
+
+	//выход
+	var output shared.RvConeDataToSave
+
+	query := `
+		SELECT rv_cone_data
+		FROM all_rv_cone_data
 		WHERE exchange_name = $1 AND symbol = $2 AND ts = $3;
 	`
 
@@ -521,11 +615,15 @@ func GetTickersDataSequentalTimer(ctx context.Context, pool *pgxpool.Pool, excha
 
 			// на каждой 15 минуте и 10 секунде
 			if minutes%15 == 0 && seconds == int(exchange.FetchIntervals.TickersDataGetInterval.Seconds()) {
-				// if (minutes%15 == 0) && seconds == int(exchange.FetchIntervals.TickersDataGetInterval.Seconds()) {
 
 				go func() {
 					//соохраним данные тикеров для всех монет в бд
 					SaveAllTickersDataToDb(ctx, pool, exchange)
+				}()
+
+				go func() {
+					//соохраним данные rv_cone для всех монет в бд
+					SaveAllRvConesDataToDb(ctx, pool, exchange)
 				}()
 
 			}
@@ -672,20 +770,22 @@ func GetRvConeDataSequentalTimer(ctx context.Context, pool *pgxpool.Pool, exchan
 			}
 
 			exchange.AllSymbols[i].RvConeData.RLock()
+
+			isActive := exchange.AllSymbols[i].RvConeData.IsActive
 			contract := exchange.AllSymbols[i].RvConeData.Contract
 			category := exchange.AllSymbols[i].RvConeData.Category
 			interval := exchange.AllSymbols[i].RvConeData.Interval
 			limit := exchange.AllSymbols[i].RvConeData.Limit
-			updateTime := exchange.AllSymbols[i].RvConeData.UpdateTime
+			ts := exchange.AllSymbols[i].RvConeData.Ts
 			hasData := len(exchange.AllSymbols[i].RvConeData.ConeLines.DTE) > 0
 			exchange.AllSymbols[i].RvConeData.RUnlock()
 
-			if contract == "" || category == "" || interval == "" {
+			if isActive == true || contract == "" || category == "" || interval == "" {
 				continue
 			}
 
 			// Если конус уже посчитан в текущем 15-минутном окне — пропускаем
-			isUpdatedInCurrentSlot := updateTime.UTC().Truncate(candleInterval).Equal(nowUTC.Truncate(candleInterval))
+			isUpdatedInCurrentSlot := ts.UTC().Truncate(candleInterval).Equal(nowUTC.Truncate(candleInterval))
 			if hasData && isUpdatedInCurrentSlot {
 				continue
 			}
@@ -792,7 +892,7 @@ func GetRvConeDataSequentalTimer(ctx context.Context, pool *pgxpool.Pool, exchan
 			exchange.AllSymbols[i].RvConeData.ConeLines = cone
 			exchange.AllSymbols[i].RvConeData.ForecastLine.DTE = forecastDTE
 			exchange.AllSymbols[i].RvConeData.ForecastLine.Forecast = forecastValues
-			exchange.AllSymbols[i].RvConeData.UpdateTime = time.Now().UTC()
+			exchange.AllSymbols[i].RvConeData.Ts = time.Now().UTC()
 			exchange.AllSymbols[i].RvConeData.Unlock()
 
 			slog.Info("Данные RV cone успешно обновлены", "exchangeName", exchange.ExchangeName, "contract", contract)

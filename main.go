@@ -112,7 +112,7 @@ func main() {
 			IsActive:     true,
 			ExchangeName: "Bybit",
 			AllSymbols: map[string]*shared.SymbolData{
-				"BTC":  {Symbol: "BTC", FetchFilter: []string{"spot", "linear", "option"}, RvConeData: shared.RvConeDataMu{Contract: "BTCUSDT", Category: "perpetual", Interval: "15m", Limit: 35000}},
+				"BTC":  {Symbol: "BTC", FetchFilter: []string{"spot", "linear", "option"}, RvConeData: shared.RvConeDataMu{IsActive: true, Contract: "BTCUSDT", Category: "perpetual", Interval: "15m", Limit: 35000}},
 				"DOGE": {Symbol: "DOGE", FetchFilter: []string{"spot", "linear", "option"}},
 				"ETH":  {Symbol: "ETH", FetchFilter: []string{"spot", "linear", "option"}},
 				// "HYPE": {Symbol: "HYPE", FetchFilter: []string{"linear", "option"}},
@@ -673,9 +673,9 @@ func main() {
 				if errors.Is(err, pgx.ErrNoRows) {
 					// Данных за этот ts в базе просто нет (это не сбой БД)
 
-					slog.Warn("Историчесие данные не найдены", "req", req, "err", err)
+					slog.Warn("Историчесие данные tickers не найдены", "req", req, "err", err)
 					c.JSON(http.StatusBadRequest, gin.H{
-						"error": "Исторические данные не найдены",
+						"error": "Исторические данные tickers не найдены",
 						"msg":   "no_history_data",
 					})
 					return
@@ -890,6 +890,7 @@ func main() {
 		type RvConeRequest struct {
 			ExchangeName string `json:"exchange_name" binding:"required"`
 			Symbol       string `json:"symbol" binding:"required"`
+			Ts           int64  `json:"ts"`
 		}
 
 		var req RvConeRequest
@@ -933,41 +934,76 @@ func main() {
 			ConeLines    shared.ConeLines   `json:"cone_lines"`
 			ForecastLine shared.ForcastLine `json:"forecast_line"`
 			// SeriesMap  map[int][]float64  `json:"series_map"`
-			UpdateTime int64 `json:"update_time"`
+			Ts int64 `json:"ts"`
 		}
 
-		// Запросим необходимые данные
-		symbolData.RvConeData.RLock()
-		contract := symbolData.RvConeData.Contract
-		category := symbolData.RvConeData.Category
-		interval := symbolData.RvConeData.Interval
-		limit := symbolData.RvConeData.Limit
-		updateTime := symbolData.RvConeData.UpdateTime
+		var contract string
+		var category string
+		var interval string
+		var limit int
+		var ts int64
+		var coneLines shared.ConeLines
+		var forecastLine shared.ForcastLine
 
-		// Копируем все слайсы внутри структуры ConeLines, чтобы безопасно использовать их после RUnlock()
-		src := symbolData.RvConeData.ConeLines
-		coneLines := shared.ConeLines{
-			DTE:     slices.Clone(src.DTE),
-			Min:     slices.Clone(src.Min),
-			P10:     slices.Clone(src.P10),
-			P25:     slices.Clone(src.P25),
-			Median:  slices.Clone(src.Median),
-			P75:     slices.Clone(src.P75),
-			P90:     slices.Clone(src.P90),
-			Max:     slices.Clone(src.Max),
-			Current: slices.Clone(src.Current),
+		//если нужны текущие данные
+		if req.Ts == 0 {
+
+			// Запросим необходимые данные
+			symbolData.RvConeData.RLock()
+			contract = symbolData.RvConeData.Contract
+			category = symbolData.RvConeData.Category
+			interval = symbolData.RvConeData.Interval
+			limit = symbolData.RvConeData.Limit
+			ts = symbolData.RvConeData.Ts.UnixMilli()
+
+			// Копируем все слайсы внутри структуры ConeLines, чтобы безопасно использовать их после RUnlock()
+			src := symbolData.RvConeData.ConeLines
+			coneLines = shared.ConeLines{
+				DTE:     slices.Clone(src.DTE),
+				Min:     slices.Clone(src.Min),
+				P10:     slices.Clone(src.P10),
+				P25:     slices.Clone(src.P25),
+				Median:  slices.Clone(src.Median),
+				P75:     slices.Clone(src.P75),
+				P90:     slices.Clone(src.P90),
+				Max:     slices.Clone(src.Max),
+				Current: slices.Clone(src.Current),
+			}
+
+			forecastLine = symbolData.RvConeData.ForecastLine
+			symbolData.RvConeData.RUnlock()
+		} else {
+
+			//получим исторические данные
+			historyRvConeData, err := workers.GetRvConeDataFromDb(ctx, pool, req.ExchangeName, req.Symbol, req.Ts)
+			if err != nil {
+
+				if errors.Is(err, pgx.ErrNoRows) {
+					// Данных за этот ts в базе просто нет (это не сбой БД)
+
+					slog.Warn("Историчесие данные RvCone не найдены", "req", req, "err", err)
+					c.JSON(http.StatusBadRequest, gin.H{
+						"error": "Исторические данные RvCone не найдены",
+						"msg":   "no_history_data",
+					})
+					return
+				}
+				// Реальная ошибка подключения к PostgreSQL или битый JSON
+				slog.Error("Ошибка БД при получении RvCone", "req", req, "err", err)
+
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Внутренняя ошибка сервера"})
+				return
+			}
+
+			//заполним данные историческими
+			contract = historyRvConeData.Contract
+			category = historyRvConeData.Category
+			interval = historyRvConeData.Interval
+			limit = historyRvConeData.Limit
+			coneLines = historyRvConeData.ConeLines
+			forecastLine = historyRvConeData.ForecastLine
+			ts = req.Ts
 		}
-
-		forecastLine := symbolData.RvConeData.ForecastLine
-
-		// Глубокое копирование мапы SeriesMap (включая вложенные слайсы []float64)
-		// seriesMap := make(map[int][]float64, len(symbolData.RvConeData.SeriesMap))
-		// for k, v := range symbolData.RvConeData.SeriesMap {
-		// 	vals := make([]float64, len(v))
-		// 	copy(vals, v)
-		// 	seriesMap[k] = vals
-		// }
-		symbolData.RvConeData.RUnlock()
 
 		// Собираем итоговую структуру ответа
 		rvConeResponse := RvConeResponse{
@@ -977,8 +1013,7 @@ func main() {
 			Limit:        limit,
 			ConeLines:    coneLines,
 			ForecastLine: forecastLine,
-			// SeriesMap:  seriesMap,
-			UpdateTime: updateTime.UnixMilli(),
+			Ts:           ts,
 		}
 
 		// Отдаем ответ
