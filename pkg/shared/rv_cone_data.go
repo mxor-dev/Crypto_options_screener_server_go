@@ -19,7 +19,6 @@ type RvConeDataMu struct {
 	sync.RWMutex
 }
 type RvConeDataToSave struct {
-	IsActive     bool
 	Contract     string
 	Category     string
 	Interval     string
