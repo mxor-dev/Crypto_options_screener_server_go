@@ -143,11 +143,6 @@ type WsData struct {
 	CmdBuffer []CmdChanMsg
 	sync.Mutex
 }
-type WsTopicListMu struct {
-	WsTopicListSpot   []string
-	WsTopicListLinear []string
-	sync.RWMutex
-}
 
 type GenIDMu struct {
 	mu      sync.Mutex

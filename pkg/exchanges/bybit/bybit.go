@@ -1443,6 +1443,8 @@ func (b *BybitClient) WsDecodeMessage(exchange *shared.ExchangeData, wsKey strin
 		return
 	}
 
+	// slog.Warn("Обработка ws сообщения", "resp", resp)
+
 	// switch resp.RetMsg {
 	switch resp.Op {
 	case "ping":
@@ -1474,17 +1476,20 @@ func (b *BybitClient) WsDecodeMessage(exchange *shared.ExchangeData, wsKey strin
 			//найдем топик по id
 			var topic string
 			var idxToDelete int
-			isFound := false
+			isCmdFound := false
 			for i := range ws.CmdBuffer {
 				if ws.CmdBuffer[i].ID == resp.ReqID {
 					topic = ws.CmdBuffer[i].Topic
 					idxToDelete = i
-					isFound = true
+					isCmdFound = true
 				}
 			}
-			if isFound {
-				//добавим топик в список топиков
-				ws.TopicList = append(ws.TopicList, topic)
+			if isCmdFound {
+				// добавим топик в список топиков, если его там ещё нет
+				if !slices.Contains(ws.TopicList, topic) {
+					ws.TopicList = append(ws.TopicList, topic)
+				}
+
 				//удалим команду из списка команд
 				ws.CmdBuffer = slices.Delete(ws.CmdBuffer, idxToDelete, idxToDelete+1)
 			}
@@ -1506,22 +1511,23 @@ func (b *BybitClient) WsDecodeMessage(exchange *shared.ExchangeData, wsKey strin
 			ws.Lock()
 
 			//найдем топик по id
-			var topic string
+			// var topic string
 			var idxToDelete int
 			isFound := false
 			for i := range ws.CmdBuffer {
 				if ws.CmdBuffer[i].ID == resp.ReqID {
-					topic = ws.CmdBuffer[i].Topic
+					// topic = ws.CmdBuffer[i].Topic
 					idxToDelete = i
 					isFound = true
 				}
 			}
 			if isFound {
-				// найдем индекс топика в списке топиков
-				if idx := slices.Index(ws.TopicList, topic); idx != -1 {
-					// Удаляем топик по найденному индексу
-					ws.TopicList = slices.Delete(ws.TopicList, idx, idx+1)
-				}
+
+				// найдем индекс топика в списке топиков - сам топик удаляется раньше перед вызовом cmd unsubscribe!!!!!!!!!!!!!!!!!!
+				// if idx := slices.Index(ws.TopicList, topic); idx != -1 {
+				// 	// Удаляем топик по найденному индексу
+				// 	ws.TopicList = slices.Delete(ws.TopicList, idx, idx+1)
+				// }
 
 				//удалим команду из списка команд
 				ws.CmdBuffer = slices.Delete(ws.CmdBuffer, idxToDelete, idxToDelete+1)
