@@ -186,30 +186,34 @@ func StartWebSocket(ctx context.Context, exchange *shared.ExchangeData, wsKey st
 
 				case "subscribe", "unsubscribe":
 
-					type WsMessageBibyt struct {
-						ReqID string   `json:"req_id,omitempty"`
-						Op    string   `json:"op"`
-						Args  []string `json:"args"`
-					}
+					//если соединение существует - conn = nil если идет цикл переподключения
+					if conn != nil {
 
-					//заполним сообщение
-					req := WsMessageBibyt{
-						ReqID: cmdMsg.ID,
-						Op:    cmdMsg.Action,
-						Args:  []string{cmdMsg.Topic},
-					}
+						type WsMessageBibyt struct {
+							ReqID string   `json:"req_id,omitempty"`
+							Op    string   `json:"op"`
+							Args  []string `json:"args"`
+						}
 
-					//запишем изначальную команду в буфер отправленных сообщений
-					exchange.Ws[wsKey].Lock()
-					exchange.Ws[wsKey].CmdBuffer = append(exchange.Ws[wsKey].CmdBuffer, cmdMsg)
-					exchange.Ws[wsKey].Unlock()
+						//заполним сообщение
+						req := WsMessageBibyt{
+							ReqID: cmdMsg.ID,
+							Op:    cmdMsg.Action,
+							Args:  []string{cmdMsg.Topic},
+						}
 
-					// Отправляем в вебсокет
-					err := conn.WriteJSON(req)
-					if err != nil {
-						slog.Error("Ошибка отправки запроса в WS", "cmdMsg", cmdMsg, "req", req, "err", err)
+						//запишем изначальную команду в буфер отправленных сообщений
+						exchange.Ws[wsKey].Lock()
+						exchange.Ws[wsKey].CmdBuffer = append(exchange.Ws[wsKey].CmdBuffer, cmdMsg)
+						exchange.Ws[wsKey].Unlock()
+
+						// Отправляем в вебсокет
+						err := conn.WriteJSON(req)
+						if err != nil {
+							slog.Error("Ошибка отправки запроса в WS", "cmdMsg", cmdMsg, "req", req, "err", err)
+						}
+						slog.Info("WS отправлен запрос subsribe", "WsKey", cmdMsg.WsKey, "topic", cmdMsg.Topic)
 					}
-					slog.Info("WS отправлен запрос subsribe", "WsKey", cmdMsg.WsKey, "topic", cmdMsg.Topic)
 				}
 			}
 		}
