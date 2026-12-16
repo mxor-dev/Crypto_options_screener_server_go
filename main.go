@@ -206,9 +206,6 @@ func main() {
 
 	}
 
-	//пользователь по умолчанию
-	defaultUser := shared.NewUserData(allExchanges, "id:0", "default", "regular_user")
-
 	//****** ПОЛУЧЕНИЕ И ОБРАБОТКА ДАННЫХ СО ВСЕХ БИРЖ *********************************************************************
 
 	//для каждой биржи
@@ -309,22 +306,58 @@ func main() {
 	//создадим роутер
 	r := gin.New()
 
-	//разрешаем cors
-	r.Use(cors.Default())
+	//разрешаем и конфигурируем cors на основе дефолтных настроек
+	corsConfig := cors.DefaultConfig()
+	corsConfig.AllowAllOrigins = true
+	corsConfig.AllowHeaders = []string{"Origin", "Content-Length", "Content-Type", "Authorization"}
+	r.Use(cors.New(corsConfig))
 
 	//главная страница
 	r.GET("/ping", func(c *gin.Context) {
 		c.String(200, "ok")
 	})
-	//информация по всем биржам и симолам
+	//информация по всем биржам и символам
 	r.GET("/api/user_data", func(c *gin.Context) {
 
-		slog.Debug("Получен запрос GET", "url", "/api/user_data")
+		type UserDataResponse struct {
+			Login    string                     `json:"login"`
+			Jwt      string                     `json:"jwt"`
+			FeeRates map[string]shared.FeeRates `json:"fee_rates"`
+		}
 
-		c.JSON(200, defaultUser)
+		var response UserDataResponse
+
+		authHeader := c.GetHeader("Authorization")
+
+		slog.Warn("Заголовок авторизации", "authHeader", authHeader)
+
+		//если заголовок пустой
+		if authHeader == "" {
+
+			//комиссии по числу бирж
+			feeRates := make(map[string]shared.FeeRates, len(allExchanges))
+
+			for key := range allExchanges {
+				//запишем данные по комиссиям
+				feeRates[key] = allExchanges[key].FeeRates
+			}
+
+			//заполним поля ответа
+			response.Login = ""
+			response.Jwt = ""
+			response.FeeRates = feeRates
+
+			slog.Warn("Отправлены базовые комиссии", "feeRates", feeRates)
+
+			//отправим ответ неавторизованный пользователь с базовыми комиссиями
+			c.JSON(200, response)
+			return
+		}
+
+		c.JSON(200, response)
 	})
-	//информация по всем биржам и симолам
-	r.GET("/api/all_exchnges_info", func(c *gin.Context) {
+	//информация по всем биржам и символам
+	r.GET("/api/all_exchanges_info", func(c *gin.Context) {
 
 		slog.Debug("Получен запрос GET", "url", "/api/all_exchnges_info")
 
@@ -371,7 +404,7 @@ func main() {
 		//переменная для запроса
 		var req KlineRequest
 
-		//структура даннх ответа
+		//структура данных ответа
 		type KlineResponse struct {
 			ExchangeName string     `json:"exchange_name"`
 			Symbol       string     `json:"symbol"`

@@ -25,3 +25,21 @@ CREATE TABLE all_rv_cone_data (
     ts BIGINT NOT NULL,
     PRIMARY KEY (exchange_name, symbol, ts)
 );
+
+CREATE TABLE all_users_data (
+    name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    email TEXT NOT NULL,
+    is_email_verified BOOLEAN NOT NULL,
+    registry_time BIGINT NOT NULL,
+    PRIMARY KEY (exchange_name, symbol, ts)
+);
+
+CREATE TABLE all_users_data (
+    id BIGSERIAL PRIMARY KEY,
+    login TEXT NOT NULL UNIQUE,
+    hash TEXT NOT NULL,
+    fee_rates JSONB NOT NULL,
+    registry_time BIGINT NOT NULL
+);
