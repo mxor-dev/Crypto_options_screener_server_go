@@ -504,6 +504,63 @@ func GetRvConeDataFromDb(ctx context.Context, pool *pgxpool.Pool, exchangeName, 
 	return &output, nil
 }
 
+// получение записей всех пользователей
+func GetAllUsersData(ctx context.Context, pool *pgxpool.Pool, defaultFeeRates map[string]shared.FeeRates) (map[string]*shared.UserData, error) {
+
+	//выход
+	output := make(map[string]*shared.UserData)
+
+	//текст запроса
+	query := `
+		SELECT 
+			login, 
+			bybit_api_key, 
+			bybit_api_secret_encrypted,
+			fee_rates
+		FROM all_users_data
+	`
+
+	//отправим запрос
+	rows, err := pool.Query(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("Ошибка запроса пользователей из БД: %w", err)
+	}
+	defer rows.Close()
+
+	//для каждой строки
+	for rows.Next() {
+		//создадим пользователя
+		user := &shared.UserData{}
+
+		//выделим поля из ряда юзеру
+		err := rows.Scan(
+			&user.Login,
+			&user.BybitApiKey,
+			&user.BybitApiSecretEncrypted,
+			&user.FeeRates,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("Ошибка сканирования строки: %w", err)
+		}
+
+		//если у пользователя пустой объект с комиссиями
+		if len(user.FeeRates) == 0 {
+			//передадим базовые настройки
+			user.FeeRates = maps.Clone(defaultFeeRates)
+		}
+
+		//запишем юзера в мап по логину
+		output[user.Login] = user
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("Ошибка при чтении строки: %w", err)
+	}
+
+	return output, nil
+
+}
+
 // ------- REST ВОРКЕРЫ ТАЙМЕРЫ------
 
 // получает данные с определенным интервалом и записывает их в бд

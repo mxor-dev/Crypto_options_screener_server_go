@@ -26,20 +26,17 @@ CREATE TABLE all_rv_cone_data (
     PRIMARY KEY (exchange_name, symbol, ts)
 );
 
-CREATE TABLE all_users_data (
-    name TEXT NOT NULL,
-    role TEXT NOT NULL,
-    hash TEXT NOT NULL,
-    email TEXT NOT NULL,
-    is_email_verified BOOLEAN NOT NULL,
-    registry_time BIGINT NOT NULL,
-    PRIMARY KEY (exchange_name, symbol, ts)
-);
+
 
 CREATE TABLE all_users_data (
-    id BIGSERIAL PRIMARY KEY,
+    id SERIAL PRIMARY KEY,
     login TEXT NOT NULL UNIQUE,
-    hash TEXT NOT NULL,
-    fee_rates JSONB NOT NULL,
-    registry_time BIGINT NOT NULL
+    pass_hash TEXT NOT NULL DEFAULT '',
+    
+    bybit_api_key TEXT NOT NULL DEFAULT '',
+    bybit_api_secret_encrypted BYTEA NOT NULL DEFAULT ''::bytea,
+
+    fee_rates JSONB NOT NULL DEFAULT '{}'::jsonb,
+
+    registry_time BIGINT NOT NULL DEFAULT 0
 );

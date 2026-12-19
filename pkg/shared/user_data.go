@@ -1,27 +1,17 @@
 package shared
 
-type UserData struct {
-	Login    string              `json:"name"`
-	Jwt      string              `json:"role"`
-	FeeRates map[string]FeeRates `json:"fee_rates"`
+import "sync"
+
+type AllUsersDataMu struct {
+	UsersData map[string]*UserData
+	sync.RWMutex
 }
 
-// создает и инициализирует нового пользователя
-func NewUserData(allExchanges map[string]*ExchangeData, login string, jwt string) *UserData {
+type UserData struct {
+	Login string `json:"name"`
 
-	// Выделяем память сразу под количество бирж
-	feeRates := make(map[string]FeeRates, len(allExchanges))
+	BybitApiKey             string `json:"bybit_api_key"`
+	BybitApiSecretEncrypted []byte `json:"-"` // Никогда не попадет в JSON при отправке клиенту
 
-	for key := range allExchanges {
-		// Проверяем, что указатель на биржу не nil, чтобы избежать паники
-		if allExchanges[key] != nil {
-			feeRates[key] = allExchanges[key].FeeRates
-		}
-	}
-
-	return &UserData{
-		Login:    login,
-		Jwt:      jwt,
-		FeeRates: feeRates,
-	}
+	FeeRates map[string]FeeRates `json:"fee_rates"`
 }

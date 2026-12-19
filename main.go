@@ -104,7 +104,7 @@ func main() {
 
 	slog.Info("Соединение с базой данных установлено.")
 
-	//------ ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ
+	//------ ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ------------------
 
 	//настройки для всех бирж в виде хеш-таблицы
 	allExchanges := map[string]*shared.ExchangeData{
@@ -172,13 +172,13 @@ func main() {
 		},
 	}
 
-	//интервалы kline
-	// allKlineIntervals := []string{
-	// 	"15m",
-	// 	"1h",
-	// 	"1D",
-	// 	"1W",
-	// }
+	//выделим комиссии по дефолту
+	defaultFeeRates := make(map[string]shared.FeeRates, len(allExchanges))
+
+	for key := range allExchanges {
+		//запишем данные по комиссиям
+		defaultFeeRates[key] = allExchanges[key].FeeRates
+	}
 
 	// для каждой биржи - ЗАПОЛНИМ НАЧАЛЬНЫЕ ДАННЫЕ СТРУКТУР
 	for exchangeName := range allExchanges {
@@ -206,7 +206,12 @@ func main() {
 
 	}
 
-	//****** ПОЛУЧЕНИЕ И ОБРАБОТКА ДАННЫХ СО ВСЕХ БИРЖ *********************************************************************
+	//--------- ЗАГРУЗКА ДАННЫХ ПОЛЬЗОВАТЕЛЕЙ ------------------
+
+	allUsers, err := workers.GetAllUsersData(ctx, pool, defaultFeeRates)
+	_ = allUsers
+
+	//****** ОСНОВНОЙ ЦИКЛ - ОБРАБОТКА ДАННЫХ СО ВСЕХ БИРЖ *********************************************************************
 
 	//для каждой биржи
 	for exKey := range allExchanges {
@@ -334,20 +339,12 @@ func main() {
 		//если заголовок пустой
 		if authHeader == "" {
 
-			//комиссии по числу бирж
-			feeRates := make(map[string]shared.FeeRates, len(allExchanges))
-
-			for key := range allExchanges {
-				//запишем данные по комиссиям
-				feeRates[key] = allExchanges[key].FeeRates
-			}
-
 			//заполним поля ответа
 			response.Login = ""
 			response.Jwt = ""
-			response.FeeRates = feeRates
+			response.FeeRates = defaultFeeRates
 
-			slog.Warn("Отправлены базовые комиссии", "feeRates", feeRates)
+			slog.Warn("Отправлены базовые комиссии", "defaultFeeRates", defaultFeeRates)
 
 			//отправим ответ неавторизованный пользователь с базовыми комиссиями
 			c.JSON(200, response)
