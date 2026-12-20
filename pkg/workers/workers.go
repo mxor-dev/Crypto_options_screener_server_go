@@ -514,6 +514,7 @@ func GetAllUsersData(ctx context.Context, pool *pgxpool.Pool, defaultFeeRates ma
 	query := `
 		SELECT 
 			login, 
+			pass_hash,
 			bybit_api_key, 
 			bybit_api_secret_encrypted,
 			fee_rates
@@ -535,6 +536,7 @@ func GetAllUsersData(ctx context.Context, pool *pgxpool.Pool, defaultFeeRates ma
 		//выделим поля из ряда юзеру
 		err := rows.Scan(
 			&user.Login,
+			&user.PassHash,
 			&user.BybitApiKey,
 			&user.BybitApiSecretEncrypted,
 			&user.FeeRates,

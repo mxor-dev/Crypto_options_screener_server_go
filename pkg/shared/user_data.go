@@ -8,7 +8,8 @@ type AllUsersDataMu struct {
 }
 
 type UserData struct {
-	Login string `json:"name"`
+	Login    string `json:"login"`
+	PassHash string `json:"-"`
 
 	BybitApiKey             string `json:"bybit_api_key"`
 	BybitApiSecretEncrypted []byte `json:"-"` // Никогда не попадет в JSON при отправке клиенту

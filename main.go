@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 	"github.com/lmittmann/tint"
+	"golang.org/x/crypto/bcrypt"
 )
 
 func main() {
@@ -352,6 +353,61 @@ func main() {
 		}
 
 		c.JSON(200, response)
+	})
+	//логин и получение jwt
+	r.POST("/api/login", func(c *gin.Context) {
+
+		type LoginRequest struct {
+			Login    string `json:"login"`
+			Password string `json:"password"`
+		}
+
+		var req LoginRequest
+
+		//получим данные данные запроса
+		if err := c.ShouldBindJSON(&req); err != nil {
+
+			slog.Error("Ошибка в запросе: неверный формат данных", "url", "/api/Login", "req", req)
+
+			// Если прислали невалидный JSON или типы данных не совпали, возвращаем ошибку 400
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Ошибка в запросе: неверный формат данных"})
+			return
+		}
+
+		//проверим есть ли пользователь с таким логином и паролем
+		for login := range allUsers {
+
+			//если логин совпадает
+			if req.Login == login {
+
+				//проверим пароль
+				err = bcrypt.CompareHashAndPassword([]byte(allUsers[login].PassHash), []byte(req.Password))
+				if err != nil {
+
+					slog.Error("Ошибка в запросе: неверный пароль", "url", "/api/Login", "req", req)
+
+					c.JSON(http.StatusOK, gin.H{"error": "Неверный пароль"})
+					return
+				}
+
+				//выпишем пользователю jwt
+				tokenString, err := workers.GenerateJWT(login)
+				if err != nil {
+					c.JSON(500, gin.H{"error": "Внутренняя ошибка сервера"})
+					return
+				}
+
+				// Отправляем токен в JSON
+				c.JSON(http.StatusOK, gin.H{
+					"jwt": tokenString,
+				})
+				return
+			}
+		}
+
+		slog.Warn("Пользователь не найден", "url", "/api/Login", "req", req)
+
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Пользователь не найден"})
 	})
 	//информация по всем биржам и символам
 	r.GET("/api/all_exchanges_info", func(c *gin.Context) {
