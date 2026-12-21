@@ -370,7 +370,7 @@ func main() {
 			slog.Error("Ошибка в запросе: неверный формат данных", "url", "/api/Login", "req", req)
 
 			// Если прислали невалидный JSON или типы данных не совпали, возвращаем ошибку 400
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Ошибка в запросе: неверный формат данных"})
+			c.JSON(400, gin.H{"error": "Ошибка в запросе: неверный формат данных"})
 			return
 		}
 
@@ -384,9 +384,9 @@ func main() {
 				err = bcrypt.CompareHashAndPassword([]byte(allUsers[login].PassHash), []byte(req.Password))
 				if err != nil {
 
-					slog.Error("Ошибка в запросе: неверный пароль", "url", "/api/Login", "req", req)
+					slog.Error("Ошибка в запросе: неверный пароль", "url", "/api/Login", "err", err.Error(), "req", req, "allUsers[login].PassHash", allUsers[login].PassHash)
 
-					c.JSON(http.StatusOK, gin.H{"error": "Неверный пароль"})
+					c.JSON(400, gin.H{"error": "Неверный пароль"})
 					return
 				}
 
@@ -399,7 +399,9 @@ func main() {
 
 				// Отправляем токен в JSON
 				c.JSON(http.StatusOK, gin.H{
-					"jwt": tokenString,
+					"login":     login,
+					"jwt":       tokenString,
+					"fee_rates": allUsers[login].FeeRates,
 				})
 				return
 			}
