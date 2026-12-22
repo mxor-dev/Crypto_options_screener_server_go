@@ -331,7 +331,12 @@ func main() {
 			FeeRates map[string]shared.FeeRates `json:"fee_rates"`
 		}
 
-		var response UserDataResponse
+		//пустой пользователь с базовыми комиссиями
+		response := UserDataResponse{
+			Login:    "",
+			Jwt:      "",
+			FeeRates: defaultFeeRates,
+		}
 
 		authHeader := c.GetHeader("Authorization")
 
@@ -340,16 +345,46 @@ func main() {
 		//если заголовок пустой
 		if authHeader == "" {
 
-			//заполним поля ответа
-			response.Login = ""
-			response.Jwt = ""
-			response.FeeRates = defaultFeeRates
-
 			slog.Warn("Отправлены базовые комиссии", "defaultFeeRates", defaultFeeRates)
 
 			//отправим ответ неавторизованный пользователь с базовыми комиссиями
 			c.JSON(200, response)
 			return
+		}
+
+		tokenString, found := strings.CutPrefix(authHeader, "Bearer ")
+		if !found || tokenString == "" {
+			// Заголовок пустой или передан в неверном формате (без Bearer)
+			//отправим ответ неавторизованный пользователь с базовыми комиссиями
+			c.JSON(200, response)
+			return
+		}
+
+		//получим логин из jwt
+		login, err := workers.CheckJwt(tokenString)
+		if err != nil {
+
+			slog.Warn("Получена ошибка при расшифровке jwt", "err", err)
+
+			//отправим ответ неавторизованный пользователь с базовыми комиссиями
+			c.JSON(200, response)
+			return
+		}
+
+		//получим пользователя
+		user, ok := allUsers[login]
+		if !ok {
+			// Пользователь не найден в мапе
+			slog.Warn("Пользователь не найден", "login", login)
+			c.JSON(200, response) // или 401/404 в зависимости от эндпоинта
+			return
+		}
+
+		//заполним данные пользователя
+		response = UserDataResponse{
+			Login:    login,
+			Jwt:      tokenString,
+			FeeRates: user.FeeRates,
 		}
 
 		c.JSON(200, response)
