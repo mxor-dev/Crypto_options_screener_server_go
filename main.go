@@ -326,16 +326,17 @@ func main() {
 	r.GET("/api/user_data", func(c *gin.Context) {
 
 		type UserDataResponse struct {
-			Login    string                     `json:"login"`
-			Jwt      string                     `json:"jwt"`
-			FeeRates map[string]shared.FeeRates `json:"fee_rates"`
+			Login           string                     `json:"login"`
+			Jwt             string                     `json:"jwt"`
+			DefaultFeeRates map[string]shared.FeeRates `json:"default_fee_rates"`
+			FeeRates        map[string]shared.FeeRates `json:"fee_rates"`
 		}
 
 		//пустой пользователь с базовыми комиссиями
 		response := UserDataResponse{
-			Login:    "",
-			Jwt:      "",
-			FeeRates: defaultFeeRates,
+			Login:           "default_user",
+			Jwt:             "",
+			DefaultFeeRates: defaultFeeRates,
 		}
 
 		authHeader := c.GetHeader("Authorization")
@@ -382,9 +383,10 @@ func main() {
 
 		//заполним данные пользователя
 		response = UserDataResponse{
-			Login:    login,
-			Jwt:      tokenString,
-			FeeRates: user.FeeRates,
+			Login:           login,
+			Jwt:             tokenString,
+			DefaultFeeRates: defaultFeeRates,
+			FeeRates:        user.FeeRates,
 		}
 
 		c.JSON(200, response)
