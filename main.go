@@ -174,11 +174,11 @@ func main() {
 	}
 
 	//выделим комиссии по дефолту
-	defaultFeeRates := make(map[string]shared.FeeRates, len(allExchanges))
+	feeRatesDefault := make(map[string]shared.FeeRates, len(allExchanges))
 
 	for key := range allExchanges {
 		//запишем данные по комиссиям
-		defaultFeeRates[key] = allExchanges[key].FeeRates
+		feeRatesDefault[key] = allExchanges[key].FeeRates
 	}
 
 	// для каждой биржи - ЗАПОЛНИМ НАЧАЛЬНЫЕ ДАННЫЕ СТРУКТУР
@@ -209,7 +209,7 @@ func main() {
 
 	//--------- ЗАГРУЗКА ДАННЫХ ПОЛЬЗОВАТЕЛЕЙ ------------------
 
-	allUsers, err := workers.GetAllUsersData(ctx, pool, defaultFeeRates)
+	allUsers, err := workers.GetAllUsersData(ctx, pool, feeRatesDefault)
 	_ = allUsers
 
 	//****** ОСНОВНОЙ ЦИКЛ - ОБРАБОТКА ДАННЫХ СО ВСЕХ БИРЖ *********************************************************************
@@ -322,21 +322,20 @@ func main() {
 	r.GET("/ping", func(c *gin.Context) {
 		c.String(200, "ok")
 	})
-	//информация по всем биржам и символам
+	//данные пользователя
 	r.GET("/api/user_data", func(c *gin.Context) {
 
 		type UserDataResponse struct {
-			Login           string                     `json:"login"`
-			Jwt             string                     `json:"jwt"`
-			DefaultFeeRates map[string]shared.FeeRates `json:"default_fee_rates"`
-			FeeRates        map[string]shared.FeeRates `json:"fee_rates"`
+			Login    string                     `json:"login"`
+			Jwt      string                     `json:"jwt"`
+			FeeRates map[string]shared.FeeRates `json:"fee_rates"`
 		}
 
 		//пустой пользователь с базовыми комиссиями
 		response := UserDataResponse{
-			Login:           "default_user",
-			Jwt:             "",
-			DefaultFeeRates: defaultFeeRates,
+			Login:    "default_user",
+			Jwt:      "",
+			FeeRates: feeRatesDefault,
 		}
 
 		authHeader := c.GetHeader("Authorization")
@@ -346,7 +345,7 @@ func main() {
 		//если заголовок пустой
 		if authHeader == "" {
 
-			slog.Warn("Отправлены базовые комиссии", "defaultFeeRates", defaultFeeRates)
+			slog.Warn("Отправлены базовые комиссии", "feeRatesDefault", feeRatesDefault)
 
 			//отправим ответ неавторизованный пользователь с базовыми комиссиями
 			c.JSON(200, response)
@@ -383,13 +382,27 @@ func main() {
 
 		//заполним данные пользователя
 		response = UserDataResponse{
-			Login:           login,
-			Jwt:             tokenString,
-			DefaultFeeRates: defaultFeeRates,
-			FeeRates:        user.FeeRates,
+			Login:    login,
+			Jwt:      tokenString,
+			FeeRates: user.FeeRates,
 		}
 
 		c.JSON(200, response)
+	})
+	//комиссии по умолчанию
+	r.GET("/api/fee_rates_default", func(c *gin.Context) {
+
+		type FeeRatesDefaultResponse struct {
+			FeeRatesDefault map[string]shared.FeeRates `json:"fee_rates_default"`
+		}
+
+		//пустой пользователь с базовыми комиссиями
+		response := FeeRatesDefaultResponse{
+			FeeRatesDefault: feeRatesDefault,
+		}
+
+		c.JSON(200, response)
+
 	})
 	//логин и получение jwt
 	r.POST("/api/login", func(c *gin.Context) {
