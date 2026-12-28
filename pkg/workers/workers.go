@@ -564,26 +564,20 @@ func GetAllUsersData(ctx context.Context, pool *pgxpool.Pool, defaultFeeRates ma
 }
 
 // сохраняет данные комиссий в бд для конкретного пользователя
-func SaveFeeRateToDB(ctx context.Context, pool *pgxpool.Pool, allUsers map[string]*shared.UserData, login string) error {
-
-	//Проверка пользователя
-	user, ok := allUsers[login]
-	if !ok {
-		return fmt.Errorf("Пользователя %q не существует в памяти", login)
-	}
+func SaveFeeRateToDB(ctx context.Context, pool *pgxpool.Pool, user *shared.UserData) error {
 
 	//запрос
 	query := `UPDATE all_users_data SET fee_rates = $1 WHERE login = $2`
 
 	// выполним запрос
-	cmdTag, err := pool.Exec(ctx, query, user.FeeRates, login)
+	cmdTag, err := pool.Exec(ctx, query, user.FeeRates, user.Login)
 	if err != nil {
 		return fmt.Errorf("Ошибка при обновлении FeeRates в бд: %w", err)
 	}
 
 	// Проверяем, была ли найдена и обновлена строка в PostgreSQL
 	if cmdTag.RowsAffected() == 0 {
-		return fmt.Errorf("Пользователь %q не найден в базе данных", login)
+		return fmt.Errorf("Пользователь %q не найден в базе данных", user.Login)
 	}
 
 	return nil

@@ -456,8 +456,19 @@ func main() {
 			return
 		}
 
+		//Проверка пользователя
+		user, ok := allUsers[login]
+		if !ok {
+			slog.Error("Пользователя не существует в памяти", "login", login)
+			c.Status(500)
+			return
+		}
+
+		//изменим комиссии пользователя
+		user.FeeRates = req.FeeRates
+
 		//сохраним комиссии в базе данных
-		err = workers.SaveFeeRateToDB(ctx, pool, allUsers, login)
+		err = workers.SaveFeeRateToDB(ctx, pool, user)
 		if err != nil {
 			slog.Error("Ошибка при сохранении FeeRates", "err", err)
 
