@@ -248,18 +248,18 @@ func main() {
 				// workers.GetKlineDataHistory(pool, "kline_data_15m", allExchanges["Bybit"], "BTCUSDT", "perpetual", "15m", 35000)
 
 				// os.Exit(0)
-				//запускаем воркеров
+				//запускаем воркеры
 
 				//получим информацию для всех монет на бирже
 				workers.GetAllSymbolsInfo(pool, allExchanges[exKey])
 
 				//запускаем горутину воркера для получения обновления данных TickersData по таймеру
-				go workers.GetTickersDataSequentalTimer(ctx, pool, allExchanges[exKey])
+				go workers.GetTickersDataSequentialTimer(ctx, pool, allExchanges[exKey])
 
 				//запускаем горутину воркера для получения обновления данных KlineData по таймеру
-				go workers.GetKlineDataSequentalTimer(ctx, pool, allExchanges[exKey])
+				go workers.GetKlineDataSequentialTimer(ctx, pool, allExchanges[exKey])
 
-				//в зависимости от биржи для получнеия последней свечи могут использоваться один или два ws воркера
+				//в зависимости от биржи для получения последней свечи могут использоваться один или два ws воркера
 				switch exKey {
 				case "Bybit":
 					//запускаем ws воркера для получения данных по spot
@@ -279,7 +279,7 @@ func main() {
 				}
 
 				//запуск воркера для получения данных конуса волатильности
-				go workers.GetRvConeDataSequentalTimer(ctx, pool, allExchanges[exKey])
+				go workers.GetRvConeDataSequentialTimer(ctx, pool, allExchanges[exKey])
 
 				//запускаем воркера для получения данных по опционам по таймеру - нужно ли это???????
 				// go workers.GetOptionsDataTimer(ctx, pool, exchangeVal)
@@ -290,8 +290,8 @@ func main() {
 				//запуск воркера для очистки klineData
 				go workers.ExpiredDataDeleteTimer(ctx, allExchanges[exKey], 10*time.Second)
 
-				// запуск воркера для отображения основыных параметров сервера
-				go workers.GetExangeStateTimer(ctx, allExchanges[exKey], 10*time.Second)
+				// запуск воркера для отображения основных параметров сервера
+				go workers.GetExchangeStateTimer(ctx, allExchanges[exKey], 10*time.Second)
 
 				//запуск воркера для получения статистики сервера
 				go workers.GetMemStatsTimer(ctx, allExchanges[exKey], 60*time.Second)
@@ -402,6 +402,70 @@ func main() {
 		}
 
 		c.JSON(200, response)
+
+	})
+	//сохранение комиссий
+	r.POST("/api/fee_rates_save", func(c *gin.Context) {
+
+		type FeeRatesSaveRequest struct {
+			Jwt      string                     `json:"jwt"`
+			FeeRates map[string]shared.FeeRates `json:"fee_rates"`
+		}
+
+		var req FeeRatesSaveRequest
+
+		//получим данные данные запроса
+		if err := c.ShouldBindJSON(&req); err != nil {
+
+			slog.Error("Ошибка в запросе: неверный формат данных", "url", "/api/fee_rates_save", "req", req)
+
+			// Если прислали невалидный JSON или типы данных не совпали, возвращаем ошибку 400
+			c.JSON(400, gin.H{"error": "Ошибка в запросе: неверный формат данных"})
+			return
+		}
+
+		authHeader := c.GetHeader("Authorization")
+
+		slog.Warn("Заголовок авторизации", "authHeader", authHeader)
+
+		//если заголовок пустой
+		if authHeader == "" {
+
+			slog.Error("Пустой заголовок запроса", "feeRatesDefault", feeRatesDefault)
+
+			c.JSON(400, gin.H{"error": "Пустой заголовок запроса"})
+			return
+		}
+
+		tokenString, found := strings.CutPrefix(authHeader, "Bearer ")
+		if !found || tokenString == "" {
+
+			slog.Error("Заголовок пустой или передан в неверном формате (без Bearer)", "feeRatesDefault", feeRatesDefault)
+
+			c.JSON(400, gin.H{"error": "Заголовок пустой или передан в неверном формате (без Bearer)"})
+			return
+		}
+
+		//получим логин из jwt
+		login, err := workers.CheckJwt(tokenString)
+		if err != nil {
+
+			slog.Error("Ошибка при расшифровке jwt", "err", err)
+
+			c.Status(500)
+			return
+		}
+
+		//сохраним комиссии в базе данных
+		err = workers.SaveFeeRateToDB(ctx, pool, allUsers, login)
+		if err != nil {
+			slog.Error("Ошибка при сохранении FeeRates", "err", err)
+
+			c.Status(500)
+			return
+		}
+
+		c.Status(200)
 
 	})
 	//логин и получение jwt

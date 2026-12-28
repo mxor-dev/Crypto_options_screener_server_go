@@ -22,7 +22,7 @@ import (
 
 //------- РАЗОВЫЕ ФУНКЦИИ
 
-// получает данные по всем монеткам для конкретной биржи и сохраняеет ее в БД
+// получает данные по всем монеткам для конкретной биржи и сохраняет ее в БД
 func GetAllSymbolsInfo(pool *pgxpool.Pool, exchange *shared.ExchangeData) {
 
 	//для каждого символа для текущей биржи
@@ -563,10 +563,36 @@ func GetAllUsersData(ctx context.Context, pool *pgxpool.Pool, defaultFeeRates ma
 
 }
 
+// сохраняет данные комиссий в бд для конкретного пользователя
+func SaveFeeRateToDB(ctx context.Context, pool *pgxpool.Pool, allUsers map[string]*shared.UserData, login string) error {
+
+	//Проверка пользователя
+	user, ok := allUsers[login]
+	if !ok {
+		return fmt.Errorf("Пользователя %q не существует в памяти", login)
+	}
+
+	//запрос
+	query := `UPDATE all_users_data SET fee_rates = $1 WHERE login = $2`
+
+	// выполним запрос
+	cmdTag, err := pool.Exec(ctx, query, user.FeeRates, login)
+	if err != nil {
+		return fmt.Errorf("Ошибка при обновлении FeeRates в бд: %w", err)
+	}
+
+	// Проверяем, была ли найдена и обновлена строка в PostgreSQL
+	if cmdTag.RowsAffected() == 0 {
+		return fmt.Errorf("Пользователь %q не найден в базе данных", login)
+	}
+
+	return nil
+}
+
 // ------- REST ВОРКЕРЫ ТАЙМЕРЫ------
 
 // получает данные с определенным интервалом и записывает их в бд
-func GetKlineDataSequentalTimer(ctx context.Context, pool *pgxpool.Pool, exchange *shared.ExchangeData) {
+func GetKlineDataSequentialTimer(ctx context.Context, pool *pgxpool.Pool, exchange *shared.ExchangeData) {
 
 	slog.Info("Запуск воркера", "exchangeName", exchange.ExchangeName)
 
@@ -637,7 +663,7 @@ func GetKlineDataSequentalTimer(ctx context.Context, pool *pgxpool.Pool, exchang
 }
 
 // получает данные с определенным интервалом и записывает их в бд
-func GetTickersDataSequentalTimer(ctx context.Context, pool *pgxpool.Pool, exchange *shared.ExchangeData) {
+func GetTickersDataSequentialTimer(ctx context.Context, pool *pgxpool.Pool, exchange *shared.ExchangeData) {
 
 	slog.Info("Запуск воркера", "exchangeName", exchange.ExchangeName)
 
@@ -812,7 +838,7 @@ func SaveSymbolDataToDbTimer(ctx context.Context, pool *pgxpool.Pool, exchange *
 }
 
 // Получение и расчет данных RV cone и сохранение их в общий объект
-func GetRvConeDataSequentalTimer(ctx context.Context, pool *pgxpool.Pool, exchange *shared.ExchangeData) {
+func GetRvConeDataSequentialTimer(ctx context.Context, pool *pgxpool.Pool, exchange *shared.ExchangeData) {
 	slog.Info("Запуск воркера", "exchangeName", exchange.ExchangeName)
 
 	const (
@@ -1141,7 +1167,7 @@ func GetMemStatsTimer(ctx context.Context, exchange *shared.ExchangeData, deltaT
 }
 
 // воркер раз в * сек показывает состояние выбранных параметров биржи
-func GetExangeStateTimer(ctx context.Context, exchange *shared.ExchangeData, deltaTime time.Duration) {
+func GetExchangeStateTimer(ctx context.Context, exchange *shared.ExchangeData, deltaTime time.Duration) {
 
 	slog.Info("Запуск воркера", "exchangeName", exchange.ExchangeName)
 
