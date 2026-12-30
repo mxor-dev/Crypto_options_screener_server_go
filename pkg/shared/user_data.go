@@ -1,9 +1,13 @@
 package shared
 
-import "sync"
+import (
+	"sync"
+	"time"
+)
 
 type AllUsersDataMu struct {
-	UsersData map[string]*UserData
+	UsersData       map[string]*UserData
+	DeleteTimeDelta time.Duration
 	sync.RWMutex
 }
 
@@ -11,8 +15,8 @@ type UserData struct {
 	Login    string `json:"login"`
 	PassHash string `json:"-"`
 
-	BybitApiKey             string `json:"bybit_api_key"`
-	BybitApiSecretEncrypted []byte `json:"-"` // Никогда не попадет в JSON при отправке клиенту
-
 	FeeRates map[string]FeeRates `json:"fee_rates"`
+	ApiKeys  map[string]ApiKeys  `json:"api_keys"`
+
+	DeleteTime time.Time
 }

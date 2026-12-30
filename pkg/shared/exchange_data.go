@@ -14,6 +14,7 @@ type ExchangeData struct {
 	FetchIntervals FetchIntervals
 	KlineLimit     string
 	FeeRates       FeeRates
+	ApiKeys        ApiKeys
 	Client         Client
 
 	AllKlineData KlineDataMapMu
@@ -179,6 +180,13 @@ type FeeRates struct {
 	Spot    FeeRatesSpot    `json:"spot_fee_rates"`
 	Futures FeeRatesFutures `json:"futures_fee_rates"`
 	Options FeeRatesOptions `json:"options_fee_rates"`
+}
+
+type ApiKeys []ApiKey
+
+type ApiKey struct {
+	Type  string
+	Value string
 }
 
 // одна свечка OHLC для хранения в бд

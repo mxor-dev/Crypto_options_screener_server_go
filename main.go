@@ -160,6 +160,10 @@ func main() {
 					ExpirationFeeRate:  0.015,
 				},
 			},
+			ApiKeys: []shared.ApiKey{
+				{Type: "api_key", Value: ""},
+				{Type: "api_secret", Value: ""},
+			},
 		},
 		"Mexc": {
 			IsActive:     true,
@@ -170,6 +174,27 @@ func main() {
 				TickersDataGetInterval: 10 * time.Second,
 			},
 			KlineLimit: "1000",
+			FeeRates: shared.FeeRates{
+				Spot: shared.FeeRatesSpot{
+					MakerFeeRate: 0,
+					TakerFeeRate: 0,
+				},
+				Futures: shared.FeeRatesFutures{
+					MakerFeeRate: 0,
+					TakerFeeRate: 0,
+				},
+				Options: shared.FeeRatesOptions{
+					MaxPartRate:        0,
+					LiquidationFeeRate: 0,
+					MakerFeeRate:       0,
+					TakerFeeRate:       0,
+					ExpirationFeeRate:  0,
+				},
+			},
+			ApiKeys: []shared.ApiKey{
+				{Type: "api_key", Value: ""},
+				{Type: "api_secret", Value: ""},
+			},
 		},
 	}
 
@@ -179,6 +204,14 @@ func main() {
 	for key := range allExchanges {
 		//запишем данные по комиссиям
 		feeRatesDefault[key] = allExchanges[key].FeeRates
+	}
+
+	//выделим api_keys по дефолту
+	apiKeysDefault := make(map[string]shared.ApiKeys, len(allExchanges))
+
+	for key := range allExchanges {
+		//запишем данные api_keys
+		apiKeysDefault[key] = allExchanges[key].ApiKeys
 	}
 
 	// для каждой биржи - ЗАПОЛНИМ НАЧАЛЬНЫЕ ДАННЫЕ СТРУКТУР
@@ -209,8 +242,10 @@ func main() {
 
 	//--------- ЗАГРУЗКА ДАННЫХ ПОЛЬЗОВАТЕЛЕЙ ------------------
 
-	allUsers, err := workers.GetAllUsersData(ctx, pool, feeRatesDefault)
-	_ = allUsers
+	allUsers := shared.AllUsersDataMu{
+		UsersData:       make(map[string]*shared.UserData),
+		DeleteTimeDelta: 15 * time.Minute,
+	}
 
 	//****** ОСНОВНОЙ ЦИКЛ - ОБРАБОТКА ДАННЫХ СО ВСЕХ БИРЖ *********************************************************************
 
@@ -235,7 +270,7 @@ func main() {
 				slog.Warn("Неизвестная биржа", "exchangeName", exKey)
 			}
 
-			//если клинет для биржи создан
+			//если клиент для биржи создан
 			if allExchanges[exKey].Client != nil {
 				//тесты
 
@@ -293,13 +328,15 @@ func main() {
 				// запуск воркера для отображения основных параметров сервера
 				go workers.GetExchangeStateTimer(ctx, allExchanges[exKey], 10*time.Second)
 
-				//запуск воркера для получения статистики сервера
-				go workers.GetMemStatsTimer(ctx, allExchanges[exKey], 60*time.Second)
-
 			}
 		}
-
 	}
+
+	//запустим таймер удаления просроченных пользователей
+	go workers.UserDeleteTimer(ctx, &allUsers)
+
+	//запуск воркера для получения статистики сервера
+	go workers.GetMemStatsTimer(ctx, 60*time.Second)
 
 	//------- HTTP СЕРВЕР
 
@@ -371,12 +408,11 @@ func main() {
 			return
 		}
 
-		//получим пользователя
-		user, ok := allUsers[login]
-		if !ok {
-			// Пользователь не найден в мапе
-			slog.Warn("Пользователь не найден", "login", login)
-			c.JSON(200, response) // или 401/404 в зависимости от эндпоинта
+		//найдем пользователя по login
+		user, err := workers.GetUserData(ctx, pool, &allUsers, login)
+		if err != nil {
+			slog.Warn("Ошибка при поиске пользователя", "login", login, "err", err)
+			c.JSON(200, response)
 			return
 		}
 
@@ -456,10 +492,10 @@ func main() {
 			return
 		}
 
-		//Проверка пользователя
-		user, ok := allUsers[login]
-		if !ok {
-			slog.Error("Пользователя не существует в памяти", "login", login)
+		//найдем пользователя по login
+		user, err := workers.GetUserData(ctx, pool, &allUsers, login)
+		if err != nil {
+			slog.Warn("Ошибка при поиске пользователя", "login", login, "err", err)
 			c.Status(500)
 			return
 		}
@@ -499,47 +535,43 @@ func main() {
 			return
 		}
 
-		//проверим есть ли пользователь с таким логином и паролем
-		for login := range allUsers {
-
-			//если логин совпадает
-			if req.Login == login {
-
-				//проверим пароль
-				err = bcrypt.CompareHashAndPassword([]byte(allUsers[login].PassHash), []byte(req.Password))
-				if err != nil {
-
-					slog.Error("Ошибка в запросе: неверный пароль", "url", "/api/Login", "err", err.Error(), "req", req, "allUsers[login].PassHash", allUsers[login].PassHash)
-
-					c.JSON(400, gin.H{"error": "Неверный пароль"})
-					return
-				}
-
-				//выпишем пользователю jwt
-				tokenString, err := workers.GenerateJWT(login)
-				if err != nil {
-					c.JSON(500, gin.H{"error": "Внутренняя ошибка сервера"})
-					return
-				}
-
-				// Отправляем токен в JSON
-				c.JSON(http.StatusOK, gin.H{
-					"login":     login,
-					"jwt":       tokenString,
-					"fee_rates": allUsers[login].FeeRates,
-				})
-				return
-			}
+		//найдем пользователя по login
+		user, err := workers.GetUserData(ctx, pool, &allUsers, req.Login)
+		if err != nil {
+			slog.Warn("Ошибка при поиске пользователя", "login", req.Login, "err", err)
+			c.JSON(400, gin.H{"error": "Пользователь не найден"})
+			return
 		}
 
-		slog.Warn("Пользователь не найден", "url", "/api/Login", "req", req)
+		//проверим пароль
+		err = bcrypt.CompareHashAndPassword([]byte(user.PassHash), []byte(req.Password))
+		if err != nil {
 
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Пользователь не найден"})
+			slog.Error("Ошибка в запросе: неверный пароль", "url", "/api/Login", "err", err.Error(), "req", req, "user.PassHash", user.PassHash)
+
+			c.JSON(400, gin.H{"error": "Неверный пароль"})
+			return
+		}
+
+		//выпишем пользователю jwt
+		tokenString, err := workers.GenerateJWT(user.Login)
+		if err != nil {
+			c.JSON(500, gin.H{"error": "Внутренняя ошибка сервера"})
+			return
+		}
+
+		// Отправляем токен в JSON
+		c.JSON(http.StatusOK, gin.H{
+			"login":     user.Login,
+			"jwt":       tokenString,
+			"fee_rates": user.FeeRates,
+		})
+
 	})
 	//информация по всем биржам и символам
 	r.GET("/api/all_exchanges_info", func(c *gin.Context) {
 
-		slog.Debug("Получен запрос GET", "url", "/api/all_exchnges_info")
+		slog.Debug("Получен запрос GET", "url", "/api/all_exchanges_info")
 
 		//локальный тип для ExchangeInfo - в него может быть придется положить еще что то
 		type LocalExchangeInfo struct {
@@ -829,7 +861,7 @@ func main() {
 			return
 		}
 
-		slog.Debug("Получен запрос POST", "url", "/api/tickers_data", "req", req)
+		// slog.Debug("Получен запрос POST", "url", "/api/tickers_data", "req", req)
 
 		//проверим есть ли такая биржа
 		exchange, ok := allExchanges[req.ExchangeName]

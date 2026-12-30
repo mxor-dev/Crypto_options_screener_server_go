@@ -504,6 +504,65 @@ func GetRvConeDataFromDb(ctx context.Context, pool *pgxpool.Pool, exchangeName, 
 	return &output, nil
 }
 
+// получение данных конкретного пользователя из массива а если его нет в массиве то из бд
+func GetUserData(ctx context.Context, pool *pgxpool.Pool, allUsers *shared.AllUsersDataMu, login string) (*shared.UserData, error) {
+
+	//проверим есть ли пользователь в allUsers
+	allUsers.RLock()
+	user, ok := allUsers.UsersData[login]
+	allUsers.RUnlock()
+
+	//если пользователь найден
+	if ok {
+		return user, nil
+	}
+
+	//текст запроса
+	query := `
+		SELECT 
+			pass_hash,
+			fee_rates,
+			api_keys
+		FROM all_users_data
+		WHERE login = $1
+	`
+
+	//отправим запрос в бд
+	rows, err := pool.Query(ctx, query, login)
+	if err != nil {
+		return nil, fmt.Errorf("Ошибка запроса пользователей из БД: %w", err)
+	}
+	defer rows.Close()
+
+	//если пользователь найден в бд
+	if rows.Next() {
+
+		//создадим нового пользователя
+		user = &shared.UserData{
+			Login:      login,
+			DeleteTime: time.Now().UTC().Add(allUsers.DeleteTimeDelta), //данные пользователя живут 15 мин а далее удаляются
+		}
+		if err := rows.Scan(&user.PassHash, &user.FeeRates, &user.ApiKeys); err != nil {
+			return nil, fmt.Errorf("Ошибка чтения данных пользователя из БД: %w", err)
+		}
+
+		//запишем пользователя в allUsers
+		allUsers.Lock()
+		allUsers.UsersData[login] = user
+		allUsers.Unlock()
+
+		//передадим ссылку на пользователя наружу
+		return user, nil
+	}
+
+	//стандартная проверка на ошибку rows.Next()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("Ошибка итерации строк БД: %w", err)
+	}
+
+	return nil, nil
+}
+
 // получение записей всех пользователей
 func GetAllUsersData(ctx context.Context, pool *pgxpool.Pool, defaultFeeRates map[string]shared.FeeRates) (map[string]*shared.UserData, error) {
 
@@ -515,9 +574,8 @@ func GetAllUsersData(ctx context.Context, pool *pgxpool.Pool, defaultFeeRates ma
 		SELECT 
 			login, 
 			pass_hash,
-			bybit_api_key, 
-			bybit_api_secret_encrypted,
-			fee_rates
+			fee_rates,
+			api_keys,
 		FROM all_users_data
 	`
 
@@ -537,9 +595,8 @@ func GetAllUsersData(ctx context.Context, pool *pgxpool.Pool, defaultFeeRates ma
 		err := rows.Scan(
 			&user.Login,
 			&user.PassHash,
-			&user.BybitApiKey,
-			&user.BybitApiSecretEncrypted,
 			&user.FeeRates,
+			&user.ApiKeys,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("Ошибка сканирования строки: %w", err)
@@ -1131,15 +1188,15 @@ func ExpiredDataDeleteTimer(ctx context.Context, exchange *shared.ExchangeData, 
 }
 
 // воркер раз в * сек показывает размер объекта
-func GetMemStatsTimer(ctx context.Context, exchange *shared.ExchangeData, deltaTime time.Duration) {
+func GetMemStatsTimer(ctx context.Context, deltaTime time.Duration) {
 
-	slog.Info("Запуск воркера", "exchangeName", exchange.ExchangeName)
+	slog.Info("Запуск таймера GetMemStatsTimer")
 
 	//создадим тикер который каждые 10 секунд будет срабатывать
 	ticker := time.NewTicker(deltaTime)
 	defer func() {
 		ticker.Stop()
-		slog.Info("Таймер остановлен", "exchangeName", exchange.ExchangeName)
+		slog.Info("Таймер остановлен GetMemStatsTimer")
 	}()
 
 	for {
@@ -1153,8 +1210,8 @@ func GetMemStatsTimer(ctx context.Context, exchange *shared.ExchangeData, deltaT
 			slog.Warn("Метрики памяти", "Alloc_MB", float64(m.Alloc)/1024/1024, "Sys_MB", float64(m.Sys)/1024/1024, "HeapObjects", m.HeapObjects)
 
 		case <-ctx.Done():
-			// Завершаем работу функции по контексту - все defer отрабатают автоматически
-			slog.Info("Воркер остановлен", "exchangeName", exchange.ExchangeName)
+			// Завершаем работу функции по контексту - все defer отработают автоматически
+			slog.Info("Таймер остановлен GetMemStatsTimer")
 			return
 		}
 	}
@@ -1178,12 +1235,12 @@ func GetExchangeStateTimer(ctx context.Context, exchange *shared.ExchangeData, d
 		case <-ticker.C:
 
 			//тип данных для отображения ключа kline и времени до удаления
-			type KlinesRequsted struct {
+			type KlinesRequested struct {
 				Key        string
 				DeleteTime time.Time
 			}
 
-			var klinesRequsted []KlinesRequsted
+			var klinesRequested []KlinesRequested
 
 			// var KlineDataMapKeys []string
 
@@ -1193,15 +1250,15 @@ func GetExchangeStateTimer(ctx context.Context, exchange *shared.ExchangeData, d
 				// KlineDataMapKeys = append(KlineDataMapKeys, key)
 
 				KlineDataMap[key].Lock()
-				klinesRequsted = append(klinesRequsted, KlinesRequsted{Key: key, DeleteTime: KlineDataMap[key].DeleteTime})
+				klinesRequested = append(klinesRequested, KlinesRequested{Key: key, DeleteTime: KlineDataMap[key].DeleteTime})
 				KlineDataMap[key].Unlock()
 			}
 			exchange.AllKlineData.Unlock()
 
 			// slog.Debug("Запрашиваемые Klines", "ExchangeName", exchange.ExchangeName, "KlineDataMapKeys", KlineDataMapKeys)
-			slog.Debug("Запрашиваемые Klines", "ExchangeName", exchange.ExchangeName, "timesToDelete", klinesRequsted)
+			slog.Debug("Запрашиваемые Klines", "ExchangeName", exchange.ExchangeName, "timesToDelete", klinesRequested)
 
-			//для подключенных вебсокетов
+			//для подключенных веб сокетов
 			for baseEndPoint := range exchange.Ws {
 
 				ws := exchange.Ws[baseEndPoint]
@@ -1218,8 +1275,61 @@ func GetExchangeStateTimer(ctx context.Context, exchange *shared.ExchangeData, d
 			}
 
 		case <-ctx.Done():
-			// Завершаем работу функции по контексту - все defer отрабатают автоматически
+			// Завершаем работу функции по контексту - все defer отработают автоматически
 			slog.Info("Воркер остановлен", "exchangeName", exchange.ExchangeName)
+			return
+		}
+	}
+}
+
+// воркер удаляет пользователей из allUsers время которых истекло
+func UserDeleteTimer(ctx context.Context, allUsers *shared.AllUsersDataMu) {
+
+	slog.Info("Запуск таймера UserDeleteTimer")
+
+	//создадим тикер который каждые * секунду будет срабатывать
+	ticker := time.NewTicker(1)
+	defer func() {
+		ticker.Stop()
+		slog.Info("Таймер остановлен UserDeleteTimer")
+	}()
+
+	//основной цикл
+	for {
+		select {
+		//если тикер дал тик
+		case <-ticker.C:
+
+			// fmt.Print("тик\n")
+
+			//получим текущее время
+			now := time.Now()
+
+			//найдем пользователей время удаления которых истекло
+			var expiredLogins []string
+			allUsers.RLock()
+			for login, user := range allUsers.UsersData {
+				if now.After(user.DeleteTime) {
+					expiredLogins = append(expiredLogins, login)
+				}
+			}
+			allUsers.RUnlock()
+
+			//удалим пользователей
+			if len(expiredLogins) > 0 {
+				allUsers.Lock()
+				for _, login := range expiredLogins {
+					if user, ok := allUsers.UsersData[login]; ok && now.After(user.DeleteTime) {
+						delete(allUsers.UsersData, login)
+					}
+				}
+				allUsers.Unlock()
+			}
+
+		//если работа программы остановлены
+		case <-ctx.Done():
+			// Завершаем работу функции по контексту - все defer отработают автоматически
+			slog.Info("Таймер остановлен UserDeleteTimer")
 			return
 		}
 	}

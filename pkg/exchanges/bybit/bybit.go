@@ -551,7 +551,7 @@ func (b *BybitClient) GetTickersDataSequental(exchange *shared.ExchangeData) {
 					//по длине всего массива тикеров
 					for i := range list {
 
-						//если симоволы совпадают
+						//если символы совпадают
 						if list[i].Symbol == symbol+"USDT" {
 							//сохраним данные
 							exchange.AllSymbols[symbol].TickersData.Lock()
@@ -565,7 +565,7 @@ func (b *BybitClient) GetTickersDataSequental(exchange *shared.ExchangeData) {
 							}
 							exchange.AllSymbols[symbol].TickersData.Unlock()
 
-							slog.Info("Получены данные spot tickers", "exchangeName", exchange.ExchangeName, "symbol", symbol+"USDT", "category", "spot")
+							// slog.Info("Получены данные spot tickers", "exchangeName", exchange.ExchangeName, "symbol", symbol+"USDT", "category", "spot")
 
 							break //выйдем из цикла по i
 						}
@@ -670,7 +670,8 @@ func (b *BybitClient) GetTickersDataSequental(exchange *shared.ExchangeData) {
 							}
 							exchange.AllSymbols[symbol].TickersData.Unlock()
 
-							slog.Info("Получены данные perpetual tickers", "exchangeName", exchange.ExchangeName, "symbol", symbol+"USDT", "category", "linear")
+							// slog.Info("Получены данные perpetual tickers", "exchangeName", exchange.ExchangeName, "symbol", symbol+"USDT", "category", "linear")
+
 							break
 						}
 					}
@@ -714,7 +715,7 @@ func (b *BybitClient) GetTickersDataSequental(exchange *shared.ExchangeData) {
 
 							localFuturesTickersArr = append(localFuturesTickersArr, localTickers)
 
-							slog.Info("Получены данные futures tickers", "exchangeName", exchange.ExchangeName, "symbol", list[i].Symbol, "category", "linear")
+							// slog.Info("Получены данные futures tickers", "exchangeName", exchange.ExchangeName, "symbol", list[i].Symbol, "category", "linear")
 
 							if len(localFuturesTickersArr) == len(FuturesContractNameArr) {
 								break
