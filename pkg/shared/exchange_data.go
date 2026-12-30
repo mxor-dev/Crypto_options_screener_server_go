@@ -185,8 +185,8 @@ type FeeRates struct {
 type ApiKeys []ApiKey
 
 type ApiKey struct {
-	Type  string
-	Value string
+	Type  string `json:"type"`
+	Value string `json:"value"`
 }
 
 // одна свечка OHLC для хранения в бд
