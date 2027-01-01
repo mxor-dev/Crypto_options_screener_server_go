@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"crypto_options_screener/pkg/exchanges/bybit"
+	"crypto_options_screener/pkg/middleware"
 	"crypto_options_screener/pkg/shared"
 	"crypto_options_screener/pkg/workers"
 
@@ -708,6 +710,75 @@ func main() {
 			"api_keys": securedApiKeys,
 		})
 
+	})
+	//получение api_keys
+	r.POST("/api/api_keys_save", middleware.AuthCheck(pool, &allUsers), func(c *gin.Context) {
+
+		type ApiKEysSaveRequest struct {
+			ApiKeys map[string]shared.ApiKeys `json:"api_keys"`
+		}
+
+		var req ApiKEysSaveRequest
+
+		//получим данные данные запроса
+		if err := c.ShouldBindJSON(&req); err != nil {
+
+			slog.Error("Ошибка в запросе: неверный формат данных", "url", "/api/api_keys_save", "err", err, "req", req)
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Ошибка в запросе: неверный формат данных"})
+			return
+		}
+
+		//получим пользователя
+		user, ok := middleware.GetUser(c)
+		if !ok {
+			slog.Error("Пользователь не найден в контексте Gin")
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Пользователь не авторизован"})
+			return
+		}
+
+		//переведем map в JSON-байты для колонки JSONB
+		apiKeysJSON, err := json.Marshal(req.ApiKeys)
+		if err != nil {
+			slog.Error("Ошибка сериализации api_keys в JSON", "err", err)
+			c.Status(http.StatusInternalServerError)
+			return
+		}
+
+		//запрос
+		query := `
+			UPDATE all_users_data
+			SET api_keys = $1::jsonb
+			WHERE login = $2
+		`
+
+		//выполним запрос к бд
+		cmdTag, err := pool.Exec(ctx, query, apiKeysJSON, user.Login)
+		if err != nil {
+			slog.Error("Ошибка выполнения UPDATE в бд", "err", err)
+			c.Status(http.StatusInternalServerError)
+			return
+		}
+
+		// Проверяем, что строка с таким пользователем действительно обновилась
+		if cmdTag.RowsAffected() == 0 {
+			slog.Error("Пользователь не найден в бд", "user.Login", user.Login)
+			c.Status(http.StatusInternalServerError)
+			return
+		}
+
+		//заблокируем всех пользователей для изменения
+		allUsers.Lock()
+
+		//изменим данные пользователя в памяти
+		user.ApiKeys = req.ApiKeys
+
+		//отодвинем время удаления пользователя
+		user.DeleteTime = time.Now().UTC().Add(allUsers.DeleteTimeDelta)
+
+		allUsers.Unlock()
+
+		//запрос выполнен успешно
+		c.Status(http.StatusOK)
 	})
 	//информация по всем биржам и символам
 	r.GET("/api/all_exchanges_info", func(c *gin.Context) {
