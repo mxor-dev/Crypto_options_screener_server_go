@@ -953,9 +953,12 @@ func (b *BybitClient) GetTickersDataSequental(exchange *shared.ExchangeData) {
 
 						//если цена форварда не определена
 						if underlyingPrice == "" {
-							//цена форварда возьмем по первому колу
-							underlyingPrice = allSeriesMap[series].Calls[0].Data.UnderlyingPrice
 
+							//если есть колы
+							if len(allSeriesMap[series].Calls) > 0 {
+								//цена форварда возьмем по первому колу
+								underlyingPrice = allSeriesMap[series].Calls[0].Data.UnderlyingPrice
+							}
 							// slog.Error("Цена форварда", "underlyingPrice", underlyingPrice)
 						}
 
