@@ -419,14 +419,12 @@ func main() {
 
 		type UserDataResponse struct {
 			Login    string                     `json:"login"`
-			Jwt      string                     `json:"jwt"`
 			FeeRates map[string]shared.FeeRates `json:"fee_rates"`
 		}
 
 		//пустой пользователь с базовыми комиссиями
 		response := UserDataResponse{
 			Login:    "default_user",
-			Jwt:      "",
 			FeeRates: feeRatesDefault,
 		}
 
@@ -483,11 +481,10 @@ func main() {
 		//заполним данные пользователя
 		response = UserDataResponse{
 			Login:    login,
-			Jwt:      tokenString,
 			FeeRates: user.FeeRates,
 		}
 
-		c.JSON(200, response)
+		c.JSON(http.StatusOK, response)
 	})
 	//комиссии по умолчанию
 	r.GET("/api/fee_rates_default", func(c *gin.Context) {
@@ -505,7 +502,7 @@ func main() {
 
 	})
 	//сохранение комиссий
-	r.POST("/api/fee_rates_save", func(c *gin.Context) {
+	r.POST("/api/fee_rates_save", middleware.AuthCheck(pool, &allUsers), func(c *gin.Context) {
 
 		type FeeRatesSaveRequest struct {
 			Jwt      string                     `json:"jwt"`
@@ -524,52 +521,11 @@ func main() {
 			return
 		}
 
-		authHeader := c.GetHeader("Authorization")
-
-		// slog.Warn("Заголовок авторизации", "authHeader", authHeader)
-
-		//если заголовок пустой
-		if authHeader == "" {
-
-			slog.Error("Пустой заголовок запроса", "feeRatesDefault", feeRatesDefault)
-
-			c.JSON(400, gin.H{"error": "Пустой заголовок запроса"})
-			return
-		}
-
-		tokenString, found := strings.CutPrefix(authHeader, "Bearer ")
-		if !found || tokenString == "" {
-
-			slog.Error("Заголовок пустой или передан в неверном формате (без Bearer)", "feeRatesDefault", feeRatesDefault)
-
-			c.JSON(400, gin.H{"error": "Заголовок пустой или передан в неверном формате (без Bearer)"})
-			return
-		}
-
-		//получим логин из jwt
-		login, err := workers.CheckJwt(tokenString)
-		if err != nil {
-
-			slog.Error("Ошибка при расшифровке jwt", "err", err)
-
-			c.Status(500)
-			return
-		}
-		if login == "" {
-			c.JSON(401, gin.H{"error": fmt.Sprintf("Пользователь %s не найден", login)})
-			return
-		}
-
-		//найдем пользователя по login
-		user, err := workers.GetUserData(ctx, pool, &allUsers, login)
-		if err != nil {
-			slog.Warn("Ошибка при поиске пользователя", "login", login, "err", err)
-			c.Status(500)
-			return
-		}
-		if user == nil {
-			slog.Warn("Пользователь не найден", "login", login)
-			c.JSON(401, gin.H{"error": fmt.Sprintf("Пользователь %s не найден", login)})
+		//получим пользователя
+		user, ok := middleware.GetUser(c)
+		if !ok {
+			slog.Error("Пользователь не найден в контексте Gin")
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Пользователь не авторизован"})
 			return
 		}
 
@@ -589,58 +545,15 @@ func main() {
 
 	})
 	//получение api_keys
-	r.GET("/api/api_keys", func(c *gin.Context) {
+	r.GET("/api/api_keys", middleware.AuthCheck(pool, &allUsers), func(c *gin.Context) {
 
-		authHeader := c.GetHeader("Authorization")
-
-		// slog.Warn("Заголовок авторизации", "authHeader", authHeader)
-
-		//если заголовок пустой
-		if authHeader == "" {
-
-			slog.Error("Пустой заголовок запроса", "api_keys_default", feeRatesDefault)
-
-			c.JSON(400, gin.H{"error": "Пустой заголовок запроса"})
+		//получим пользователя
+		user, ok := middleware.GetUser(c)
+		if !ok {
+			slog.Error("Пользователь не найден в контексте Gin")
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Пользователь не авторизован"})
 			return
 		}
-
-		tokenString, found := strings.CutPrefix(authHeader, "Bearer ")
-		if !found || tokenString == "" {
-
-			slog.Error("Заголовок пустой или передан в неверном формате (без Bearer)", "api_keys_default", feeRatesDefault)
-
-			c.JSON(400, gin.H{"error": "Заголовок пустой или передан в неверном формате (без Bearer)"})
-			return
-		}
-
-		//получим логин из jwt
-		login, err := workers.CheckJwt(tokenString)
-		if err != nil {
-
-			slog.Error("Ошибка при расшифровке jwt", "err", err)
-
-			c.Status(500)
-			return
-		}
-		if login == "" {
-			c.JSON(401, gin.H{"error": fmt.Sprintf("Пользователь %s не найден", login)})
-			return
-		}
-
-		//найдем пользователя по login
-		user, err := workers.GetUserData(ctx, pool, &allUsers, login)
-		if err != nil {
-			slog.Warn("Ошибка при поиске пользователя", "login", login, "err", err)
-			c.Status(500)
-			return
-		}
-		if user == nil {
-			slog.Warn("Пользователь не найден", "login", login)
-			c.JSON(401, gin.H{"error": fmt.Sprintf("Пользователь %s не найден", login)})
-			return
-		}
-
-		slog.Warn("Пользователь найден", "login", user.Login)
 
 		//сформируем map для ключей пользователя
 		securedApiKeys := make(map[string]shared.ApiKeys, len(user.ApiKeys))
